@@ -28,6 +28,7 @@
 #include "charset_data.hpp"
 #include "charset.hpp"
 #include "scoring_1124.hpp"
+#include "zen5_shared.hpp"
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -616,6 +617,14 @@ inline int engine_main(int argc,char**argv){
         for(int lane=0;lane<BATCH_WIDTH;lane++)
             memcpy(names[lane].val_base,name_init.val_base,sizeof(names[lane].val_base));
         Name& name=names[0];TaskData t;
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+        constexpr int Z5W=zen5_shared::BATCH_W;
+        alignas(64) char sb64[Z5W][64];
+        alignas(64) char sb512[Z5W][512];
+        const char* sptrs64[Z5W];
+        const char* sptrs512[Z5W];
+        for(int lane=0;lane<Z5W;++lane){sptrs64[lane]=sb64[lane];sptrs512[lane]=sb512[lane];}
+#endif
         int local_found=0,local_max_sum=0;int local_max_sc[M_N]={0};
 #if PBB_UI_ENGINE
         UiTopEntry local_top[M_N][5];
@@ -740,6 +749,42 @@ inline int engine_main(int argc,char**argv){
             //   不需要每个 batch 重新装载前缀状态」—— 一旦有人在循环内改动 names[lane] 的前缀字段,
             //   这个前提就被破坏, 必须把被删掉的逻辑加回来。
             uint64_t i=L;
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+            {
+                const bool use64=(nlen+1<=64);
+                const int v_end=plen+vlen*scl;
+                const int last_off=plen+(vlen-1)*scl;
+                const int target_i=std::min(N, last_off+1);
+                const bool can_sub=(vlen>up && target_i>names[0].i_pre);
+                zen5_shared::SubPrefix sub;
+                uint64_t sub_hi_key=~0ULL;
+                for(;R-i>=Z5W;i+=Z5W){
+                    const bool no_carry=(vlen>up && digits[vlen-1]+Z5W<=clen);
+                    const int v_start=no_carry?last_off:epre;
+                    const bool use_sub=(no_carry && can_sub);
+                    if(use_sub){
+                        uint64_t hi_key=i/clen;
+                        if(!sub.valid || hi_key!=sub_hi_key){
+                            sub.build(names[0],buf,nlen,target_i);
+                            sub_hi_key=hi_key;
+                        }
+                    }
+                    if(use64){
+                        for(int lane=0;lane<Z5W;++lane){memcpy(sb64[lane],buf,64);advance_buf();}
+                        uint32_t mask=use_sub
+                            ? zen5_shared::eval_batch_shared_raw<Z5W>(sub.saved_val,sub.i_pre,sub.j_pre,sub.s_pre,sptrs64,nlen,v_start,v_end)
+                            : zen5_shared::eval_batch_shared<Z5W>(names[0],sptrs64,nlen,v_start,v_end);
+                        while(mask){int lane=__builtin_ctz(mask);mask&=mask-1;process_one(sb64[lane],nlen,score_full(sb64[lane],nlen,name,&plan));}
+                    }else{
+                        for(int lane=0;lane<Z5W;++lane){memcpy(sb512[lane],buf,nlen+1);advance_buf();}
+                        uint32_t mask=use_sub
+                            ? zen5_shared::eval_batch_shared_raw<Z5W>(sub.saved_val,sub.i_pre,sub.j_pre,sub.s_pre,sptrs512,nlen,v_start,v_end)
+                            : zen5_shared::eval_batch_shared<Z5W>(names[0],sptrs512,nlen,v_start,v_end);
+                        while(mask){int lane=__builtin_ctz(mask);mask&=mask-1;process_one(sb512[lane],nlen,score_full(sb512[lane],nlen,name,&plan));}
+                    }
+                }
+            }
+#endif
             for(;R-i>=BATCH_WIDTH;i+=BATCH_WIDTH){
                 for(int lane=0;lane<BATCH_WIDTH;lane++){
 #if defined(PBB_ENCODING_COPY) && PBB_ENCODING_COPY
@@ -811,6 +856,42 @@ inline int engine_main(int argc,char**argv){
             for(int lane=0;lane<BATCH_WIDTH;lane++)batch_names[lane]=batch_buf[lane];
             // [v2_drop_batchup] 同 mode1: 移除 batch_up 检测 + advance_ksa_n + 每 batch 状态重置。
             uint64_t i=L;
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+            {
+                const bool use64=(nlen+1<=64);
+                const int v_end=epre+evar*scl;
+                const int last_off=epre+(evar-1)*scl;
+                const int target_i=std::min(N, last_off+1);
+                const bool can_sub=(evar>up && target_i>names[0].i_pre);
+                zen5_shared::SubPrefix sub;
+                uint64_t sub_hi_key=~0ULL;
+                for(;R-i>=Z5W;i+=Z5W){
+                    const bool no_carry=(evar>up && digits[evar-1]+Z5W<=clen);
+                    const int v_start=no_carry?last_off:epre_b;
+                    const bool use_sub=(no_carry && can_sub);
+                    if(use_sub){
+                        uint64_t hi_key=i/clen;
+                        if(!sub.valid || hi_key!=sub_hi_key){
+                            sub.build(names[0],buf,nlen,target_i);
+                            sub_hi_key=hi_key;
+                        }
+                    }
+                    if(use64){
+                        for(int lane=0;lane<Z5W;++lane){memcpy(sb64[lane],buf,64);advance_buf();}
+                        uint32_t mask=use_sub
+                            ? zen5_shared::eval_batch_shared_raw<Z5W>(sub.saved_val,sub.i_pre,sub.j_pre,sub.s_pre,sptrs64,nlen,v_start,v_end)
+                            : zen5_shared::eval_batch_shared<Z5W>(names[0],sptrs64,nlen,v_start,v_end);
+                        while(mask){int lane=__builtin_ctz(mask);mask&=mask-1;process_one(sb64[lane],nlen,score_full(sb64[lane],nlen,name,&plan));}
+                    }else{
+                        for(int lane=0;lane<Z5W;++lane){memcpy(sb512[lane],buf,nlen+1);advance_buf();}
+                        uint32_t mask=use_sub
+                            ? zen5_shared::eval_batch_shared_raw<Z5W>(sub.saved_val,sub.i_pre,sub.j_pre,sub.s_pre,sptrs512,nlen,v_start,v_end)
+                            : zen5_shared::eval_batch_shared<Z5W>(names[0],sptrs512,nlen,v_start,v_end);
+                        while(mask){int lane=__builtin_ctz(mask);mask&=mask-1;process_one(sb512[lane],nlen,score_full(sb512[lane],nlen,name,&plan));}
+                    }
+                }
+            }
+#endif
             for(;R-i>=BATCH_WIDTH;i+=BATCH_WIDTH){
                 for(int lane=0;lane<BATCH_WIDTH;lane++){
 #if defined(PBB_ENCODING_COPY) && PBB_ENCODING_COPY
@@ -887,6 +968,49 @@ inline int engine_main(int argc,char**argv){
             }
             uint64_t i=L;
 #if PBB_HAS_SIMD
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+            {
+                const bool use64=(nlen+1<=64);
+                const int full_end=plen+(int)flex.text.size();
+                const int last_off=(count>first)?(plen+(int)flex.slots[count-1].offset):plen;
+                const int last_end=(count>first)?(last_off+(int)flex.slots[count-1].width):full_end;
+                const uint64_t last_rad=(count>first)?flex.slots[count-1].radix():1;
+                bool all_before_last=(count>first);
+                for(size_t pos=first;pos+1<count && all_before_last;++pos){
+                    if(plen+(int)flex.slots[pos].offset+(int)flex.slots[pos].width>last_off)all_before_last=false;
+                }
+                const int target_i=std::min(N, last_off+1);
+                const bool can_sub=(all_before_last && target_i>names[0].i_pre);
+                zen5_shared::SubPrefix sub;
+                uint64_t sub_hi_key=~0ULL;
+                for(;R-i>=Z5W;i+=Z5W){
+                    const bool no_carry=(count>first && digits[count-1]+Z5W<=last_rad);
+                    const int v_start=no_carry?last_off:plen;
+                    const int v_end=no_carry?last_end:full_end;
+                    const bool use_sub=(no_carry && can_sub);
+                    if(use_sub){
+                        uint64_t hi_key=i/last_rad;
+                        if(!sub.valid || hi_key!=sub_hi_key){
+                            sub.build(names[0],buf,nlen,target_i);
+                            sub_hi_key=hi_key;
+                        }
+                    }
+                    if(use64){
+                        for(int lane=0;lane<Z5W;++lane){memcpy(sb64[lane],buf,64);advance();}
+                        uint32_t mask=use_sub
+                            ? zen5_shared::eval_batch_shared_raw<Z5W>(sub.saved_val,sub.i_pre,sub.j_pre,sub.s_pre,sptrs64,nlen,v_start,v_end)
+                            : zen5_shared::eval_batch_shared<Z5W>(names[0],sptrs64,nlen,v_start,v_end);
+                        while(mask){int lane=__builtin_ctz(mask);mask&=mask-1;process_one(sb64[lane],nlen,score_full(sb64[lane],nlen,name,&plan));}
+                    }else{
+                        for(int lane=0;lane<Z5W;++lane){memcpy(sb512[lane],buf,nlen+1);advance();}
+                        uint32_t mask=use_sub
+                            ? zen5_shared::eval_batch_shared_raw<Z5W>(sub.saved_val,sub.i_pre,sub.j_pre,sub.s_pre,sptrs512,nlen,v_start,v_end)
+                            : zen5_shared::eval_batch_shared<Z5W>(names[0],sptrs512,nlen,v_start,v_end);
+                        while(mask){int lane=__builtin_ctz(mask);mask&=mask-1;process_one(sb512[lane],nlen,score_full(sb512[lane],nlen,name,&plan));}
+                    }
+                }
+            }
+#endif
             char batch_buf[4][512];
             const char* batch_names[4]={batch_buf[0],batch_buf[1],batch_buf[2],batch_buf[3]};
             for(;R-i>=4;i+=4){

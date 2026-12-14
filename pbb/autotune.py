@@ -226,6 +226,11 @@ class Tuner:
         task = dict(task, ui_mode=int(self.ui), output_log=0, output_speed=0)
         params = self.engine._build_params(task, charset, 'results.txt')
         (directory/'params.txt').write_text(params, encoding='utf8')
+        actual_threads = int(dict(line.split('=', 1) for line in params.splitlines()
+                                  if '=' in line)['n_threads'])
+        if actual_threads <= 0:
+            raise RuntimeError(f'Invalid engine thread count {actual_threads}; update the complete source package '
+                               f'(automatic -1 must be resolved before launch). Parameters: {directory}/params.txt')
         start = time.monotonic()
         r = self.process([str(binary)], cwd=directory, input=params.encode('utf8'))
         (directory/'stderr.txt').write_bytes(r.stderr)
@@ -257,6 +262,10 @@ class Tuner:
                    top=top)
         self.records.append(row)
         self.flush()
+        if int(fields['count']) == 0:
+            raise RuntimeError(f'Correctness/performance task processed zero candidates; this is not a scoring miss. '
+                               f'Check threads and enumeration ranges in {directory}/params.txt; '
+                               f'engine output: {directory}/stderr.txt')
         return row
 
     @staticmethod
@@ -338,12 +347,16 @@ class Tuner:
                 # 编码矩阵仍验证指定的五种编码，不能被用户格式覆盖。
                 t.pop('format', None)
                 t.pop('character_sets', None)
+                t.pop('prefix_range_L', None)
+                t.pop('prefix_range_R', None)
                 tests.append((t, chars.encode().hex()))
         for length in (63,64,65,66):
             t = dict(self.task, scl=1, mode=1, prefixes=['+'], suffixes=['x'*(length-9)],
                      variable_len=7, range_L=999997, range_R=1000004, output_xp=1)
             t.pop('format', None)
             t.pop('character_sets', None)
+            t.pop('prefix_range_L', None)
+            t.pop('prefix_range_R', None)
             tests.append((t,b'0123456789'.hex()))
         if 'format' in self.task:
             # 另外对拍用户的真实位置布局；合成矩阵的非空要求仍然保留。
@@ -386,8 +399,11 @@ class Tuner:
             row = self.reference_checks[i] if binary == self.reference else self.execute(binary, task, charset, f'check_{binary.stem}_{i}')
             self.same(self.reference_checks[i], row)
             found += int(row['identity']['found'])
+            print(f"Check {i+1}: count={row['identity']['count']} scoring_hits={row['lines']['results.txt']}", flush=True)
         if not found:
-            raise RuntimeError('Correctness suite had no scoring hits')
+            raise RuntimeError(f'Correctness suite had no scoring hits despite nonzero processed counts; '
+                               f'keep the safety check enabled. See {self.run}/measurements.json '
+                               'and runs/*/params.txt, stderr.txt for the actual thresholds and binary.')
         self.check_cache[binary] = found
         print('Correctness passed', binary.name, 'hits', found, flush=True)
 

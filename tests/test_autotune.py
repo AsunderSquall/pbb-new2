@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 # 测试文件位于 tests/ 子目录，被测代码在 pbb/ 包里；先把仓库根与 tools/ 加入 sys.path。
@@ -19,6 +20,51 @@ from pbb import paths as _paths
 _paths.ensure_build_dir()
 
 class AutoTuneTests(unittest.TestCase):
+    def test_synthetic_checks_discard_user_prefix_ranges_and_keep_threads(self):
+        tuner=tune.Tuner.__new__(tune.Tuner)
+        tuner.args=SimpleNamespace(mode='full')
+        tuner.task=dict(n_threads=7, prefix_range_L='999999999', prefix_range_R='999999999',
+                        min_qp=5400, min_pp=8000, min_pd=8800)
+        original=dict(tuner.task)
+        checks=tuner.checks()
+        self.assertEqual(len(checks),24)
+        self.assertEqual(tuner.task,original)
+        for task,charset in checks:
+            self.assertNotIn('prefix_range_L',task)
+            self.assertNotIn('prefix_range_R',task)
+            self.assertEqual(task['n_threads'],7)
+        for task,charset in checks[:20]:
+            self.assertTrue(all(task['min_'+family]==1 for family in tune.FAMILIES))
+            self.assertEqual(task['output_xp'],1)
+
+    def test_execute_rejects_unresolved_threads_before_engine_launch(self):
+        from pbb import engine,ui
+        from pbb.main import _build_task_config
+        with tempfile.TemporaryDirectory(dir=tune.ROOT/'build') as temp:
+            tuner=tune.Tuner.__new__(tune.Tuner)
+            tuner.run=Path(temp);tuner.serial=0;tuner.ui=True;tuner.engine=engine
+            task=_build_task_config(ui.blank_config())
+            tuner.process=unittest.mock.Mock()
+            with patch.object(engine,'_build_params',return_value='n_threads=-1\n'):
+                with self.assertRaisesRegex(RuntimeError,'Invalid engine thread count -1'):
+                    tuner.execute(Path('unused.exe'),task,'3031','bad_threads')
+            tuner.process.assert_not_called()
+
+    def test_zero_processed_has_distinct_error_and_keeps_evidence(self):
+        from pbb import engine,ui
+        from pbb.main import _build_task_config
+        with tempfile.TemporaryDirectory(dir=tune.ROOT/'build') as temp:
+            tuner=tune.Tuner.__new__(tune.Tuner)
+            tuner.run=Path(temp);tuner.serial=0;tuner.ui=False;tuner.engine=engine
+            tuner.records=[];tuner.trials=[]
+            task=_build_task_config(ui.blank_config());task['n_threads']=3
+            tuner.process=unittest.mock.Mock(return_value=SimpleNamespace(returncode=0,stdout=b'',
+                stderr=b'SUMMARY max_sum=0 max_xp=0 max_xd=0 found=0 count=0 elapsed=0.01 speed=0\n'))
+            with self.assertRaisesRegex(RuntimeError,'processed zero candidates'):
+                tuner.execute(Path('unused.exe'),task,'3031','zero_count')
+            self.assertTrue((Path(temp)/'measurements.json').exists())
+            self.assertTrue((Path(temp)/'runs/0001_zero_count/params.txt').exists())
+
     # 本组用例守护自动测速（autotune）的三条底线：候选开关只改自己声明的那个维度、
     # 只有可复现的收益才被接受、正确性对拍与二进制安装/回退绝不静默降级。
     def test_repeatable_small_gain_is_accepted(self):
