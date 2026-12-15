@@ -243,6 +243,10 @@ class Tuner:
         task = dict(task, ui_mode=int(self.ui), output_log=0, output_speed=0)
         params = self.engine._build_params(task, charset, 'results.txt')
         (directory/'params.txt').write_text(params, encoding='utf8')
+        threads = re.search(r'^n_threads=(.*)$', params, re.MULTILINE)
+        actual_threads = threads[1] if threads else 'missing'
+        if not actual_threads.isdecimal() or not 1 <= int(actual_threads) <= 256:
+            raise RuntimeError(f'Invalid engine thread count {actual_threads}. See {directory}/params.txt')
         start = time.monotonic()
         r = self.process([str(binary)], cwd=directory, input=params.encode('utf8'))
         (directory/'stderr.txt').write_bytes(r.stderr)
@@ -274,6 +278,8 @@ class Tuner:
                    top=top)
         self.records.append(row)
         self.flush()
+        if int(fields['count']) == 0:
+            raise RuntimeError(f'Engine processed zero candidates. See {directory}/params.txt and stderr.txt')
         return row
 
     @staticmethod
@@ -348,36 +354,32 @@ class Tuner:
           - 每个任务都带前缀、后缀、队伍名，并把 output_xp 打开（要能对拍分数列）；
           - collect_mode 按 mode%2 轮换，覆盖关闭和预设收集；
           - 范围起点取 999997：故意跨 chunk 边界，覆盖尾批与复制边界。
-        第二组专门做「长后缀」：63/64/65/66 字节，用来撞 256 字节技能数据的容量哨兵边界。
+        第二组用长后缀覆盖 63/64/65/66 字节名字，跨过 64 字节复制边界。
         所有族的阈值都压到 1，目的只是保证有命中可以对比，不代表生产门控。
         """
         encodings = [(1,'0123456789'), (2,'αβγδεζηθ'), (3,'天地玄黄宇宙洪荒'),
                      (4,'😀😁😂😃😄😅😆😇'), (6,'盘带射门传球过人抢断扑救带球进球')]
+        # 每个对拍任务都有独立区间，不能被用户配置的逐前缀区间覆盖。
+        base = dict(self.task, output_xp=1, **{'min_'+family: 1 for family in FAMILIES})
+        base.pop('prefix_range_L', None)
+        base.pop('prefix_range_R', None)
+        synthetic = dict(base, score_list=','.join(FAMILIES), score_mode='all')
+        synthetic.pop('format', None)
+        synthetic.pop('character_sets', None)
         tests = []
-        for scl,chars in encodings:
+        for scl, chars in encodings:
             for mode in ((1,2,3,4) if self.args.mode == 'full' else (1,2)):
-                t = dict(self.task, scl=scl, mode=mode, prefixes=['前','另'], suffixes=['后'],
+                t = dict(synthetic, scl=scl, mode=mode, prefixes=['前','另'], suffixes=['后'],
                          team_name='验证', variable_len=7, range_L=999997, range_R=2000000,
-                         score_list=','.join(FAMILIES), score_mode='all', output_xp=1,
                          seed=SEEDS[mode%3], collect_mode=mode%2)
-                for family in FAMILIES:
-                    t['min_'+family] = 1
-                # 编码矩阵仍验证指定的五种编码，不能被用户格式覆盖。
-                t.pop('format', None)
-                t.pop('character_sets', None)
                 tests.append((t, chars.encode().hex()))
         for length in (63,64,65,66):
-            t = dict(self.task, scl=1, mode=1, prefixes=['+'], suffixes=['x'*(length-9)],
-                     variable_len=7, range_L=999997, range_R=1000004, output_xp=1)
-            t.pop('format', None)
-            t.pop('character_sets', None)
-            tests.append((t,b'0123456789'.hex()))
-        if 'format' in self.task:
-            # 另外对拍用户的真实位置布局；合成矩阵的非空要求仍然保留。
-            t = dict(self.task, mode=1, range_L=0, range_R=1000003, output_xp=1)
-            for family in FAMILIES:
-                t['min_'+family] = 1
-            tests.append((t,self.charset))
+            # "+" 表示空前缀，七个数字占七字节。覆盖八路整批、四路和标量尾批。
+            t = dict(synthetic, scl=1, mode=1, prefixes=['+'], suffixes=['x'*(length-7)],
+                     variable_len=7, range_L=999997, range_R=1000012)
+            tests.append((t, b'0123456789'.hex()))
+        if 'format' in base:
+            tests.append((dict(base, mode=1, range_L=0, range_R=1000003), self.charset))
         return tests
 
     def verify(self, binary):
@@ -414,7 +416,8 @@ class Tuner:
             self.same(self.reference_checks[i], row)
             found += int(row['identity']['found'])
         if not found:
-            raise RuntimeError('Correctness suite had no scoring hits')
+            raise RuntimeError(f'Correctness suite had no scoring hits despite nonzero processed counts. '
+                               f'See {self.run}/measurements.json')
         self.check_cache[binary] = found
         print('Correctness passed', binary.name, 'hits', found, flush=True)
 
