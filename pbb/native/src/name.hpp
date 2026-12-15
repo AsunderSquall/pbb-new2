@@ -74,7 +74,7 @@ struct alignas(64) Name {
   // ---- RC4 状态变量 ----
   u8_t p, q;                        // RC4 PRGA 的 i, j 指针
                                     // 声明为 u8_t 是刻意的: 自增溢出即等价于 &255 回绕。
-  u8_t i_pre, j_pre;                // load_prefix 保存的中间状态
+  int i_pre, j_pre;                 // i 可到 N，j 可到名字长度 (最多 511)
   u8_t s_pre;                       // load_prefix 保存的累加和
 
   // ---- 派生属性 ----
@@ -142,7 +142,7 @@ struct alignas(64) Name {
     NAMELEN = name_len;
     int i, j;
     u8_t s;
-    for (i = s = 0, j = NAMELEN; i < PRELEN; i++, j++) {
+    for (i = s = 0, j = NAMELEN; i < PRELEN && i < N; i++, j++) {
       s += name[j] + val_base2[i];
       std::swap(val_base2[i], val_base2[s]);
       if (j == NAMELEN)
