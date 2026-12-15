@@ -5,8 +5,10 @@
 //   1) 数据流: SIMD 过滤出的属性/技能序列必须与逐字节的标量算法完全一致;
 //   2) 容量: 写入 name_base 时不得超过 max_len, 且前后哨兵字节不能被改动。
 // 只做正确性对拍, 不测性能; 由 autotune 在启用某个配方前调用。
-#include "name.hpp"
+#include "zen5_shared.hpp"
 #include <array>
+#include <string>
+#include <vector>
 #include <random>
 #include <cstdio>
 
@@ -18,7 +20,65 @@ struct CheckedBuffer {
   std::array<u8_t,64> after;
 };
 
+// 用完整双轮 KSA 核对八路预筛的每个候选，包括不足 31 项时的保守放行。
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+static bool verify_batches() {
+  Name base{}, reference{};
+  base.load_team("check");
+  reference.load_team("check");
+  for (int len : {12, 63, 64, 65, 255, 256, 300}) {
+    char buf[512]{};
+    memset(buf, 'x', len);
+    if (len > N) {
+      base.PRELEN = len;
+      base.load_prefix(buf, len);
+      if (base.i_pre != N) return false;
+      base.load_name(buf, len);
+      reference.PRELEN = 0;
+      reference.load_prefix(buf, len);
+      reference.load_name(buf, len);
+      if (memcmp(base.val, reference.val, N) != 0) return false;
+    }
+    // 基数 24 让同一前缀连续复用，基数 11 让批内和批末都发生进位。
+    for (int radix : {11, 24}) {
+      int rank = 0;
+      auto encode = [&] {
+        int value = rank;
+        for (int pos = 7; pos >= 4; --pos) {
+          buf[pos] = char('A' + value % radix);
+          value /= radix;
+        }
+      };
+      encode();
+      base.PRELEN = 2;
+      base.load_prefix(buf, len);
+      reference.PRELEN = 0;
+      reference.load_prefix(buf, len);
+      std::vector<std::string> expected, actual;
+      auto advance = [&] {
+        reference.load_name(buf, len);
+        int count = 0, prop[8];
+        for (int i = 0; i < zen5_shared::SLOT_LIMIT; ++i)
+          count += u8_t(reference.val[i] * 181 + 71) < 128;
+        if (count < zen5_shared::NEEDED || gate_level_of(reference.name_base, prop))
+          expected.emplace_back(buf, len);
+        ++rank;
+        encode();
+      };
+      auto keep = [&](const char* candidate, int size) { actual.emplace_back(candidate, size); };
+      auto end = zen5_shared::consume_batches(base, buf, len, 0, 8195, advance, keep,
+                                               {4, 8, 7, 8, uint64_t(radix)});
+      if (end != 8192 || rank != 8192 || expected != actual) return false;
+    }
+  }
+  return true;
+}
+#endif
+
 int main() {
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+  if (!verify_batches()) return 8;
+#endif
 #if !(PBB_HAS_AVX512 || PBB_HAS_AVX2)
   // 标量/NEON 构建里根本不存在被测的 SIMD 过滤函数, 直接跳过并视为通过。
   puts("filter_verification skipped: scalar/NEON path unchanged");
@@ -67,7 +127,7 @@ int main() {
       checksum+=buffer.data[test%M]+skills[test%N];
     }
   }
-  // 非零返回码按失败类型区分(见上面的 return 1..7), 0 表示全部通过。
+  // 非零返回码按失败类型区分(见上面的 return 1..8), 0 表示全部通过。
   printf("filter_verified permutations=10000 limits=128 checksum=%llu\n",(unsigned long long)checksum);
   return 0;
 #endif

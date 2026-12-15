@@ -28,6 +28,7 @@
 #include "charset_data.hpp"
 #include "charset.hpp"
 #include "scoring_1124.hpp"
+#include "zen5_shared.hpp"
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -699,6 +700,12 @@ inline int engine_main(int argc,char**argv){
             }
         };
 
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+        auto score_candidate=[&](const char* candidate,int length){
+            process_one(candidate,length,score_full(candidate,length,name,&plan));
+        };
+#endif
+
         // ---- 编码 helper: 顺序进位 (mode 1/2/4 共用) ----
         // 从低位到高位写 digits: pos 从 epre+evar*scl-scl 递减到 epre, 每次取 i%clen 并 i/=clen。
         // 单候选模式 (非批量), 每候选都重新做完整 KSA; 批量路径见 consume_mode1/24。
@@ -724,7 +731,7 @@ inline int engine_main(int argc,char**argv){
         //   2. 把 lane0 的前缀状态 (i_pre/j_pre/s_pre/NAMELEN/val_base2/saved_val) 整体复制给
         //      lane1..3 —— 这是 load_name_batch4 的前提 (四 lane 必须同状态);
         //   3. digits[] 只维护变化的低位, advance_buf() 做进位并同步写回 buf (不需要重算整串);
-        //   4. 每次取 4 个候选拷进 batch_buf 再一起 KSA + 评分; 不足 4 个的尾批由标量循环收尾
+        //   4. 支持时先做八路预筛，剩余候选按四路 KSA + 评分; 不足 4 个的尾批由标量循环收尾
         //      (尾批必须逐候选处理, 因为批量路径会一次消费 4 个候选的密钥状态)。
         // buf 长度约束: 名字缓冲固定 char buf[512], 因此 plen + vlen*scl + slen 必须 < 512。
         auto consume_mode1=[&](char* buf,int nlen,Name& name,int plen,int vlen,uint64_t L,uint64_t R){
@@ -760,6 +767,10 @@ inline int engine_main(int argc,char**argv){
             //   不需要每个 batch 重新装载前缀状态」—— 一旦有人在循环内改动 names[lane] 的前缀字段,
             //   这个前提就被破坏, 必须把被删掉的逻辑加回来。
             uint64_t i=L;
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+            i=zen5_shared::consume_batches(name,buf,nlen,L,R,advance_buf,score_candidate,
+                {epre, plen+vlen*scl, plen+(vlen-1)*scl, plen+vlen*scl, uint64_t(clen)});
+#endif
             for(;R-i>=BATCH_WIDTH;i+=BATCH_WIDTH){
                 for(int lane=0;lane<BATCH_WIDTH;lane++){
 #if defined(PBB_ENCODING_COPY) && PBB_ENCODING_COPY
@@ -826,6 +837,10 @@ inline int engine_main(int argc,char**argv){
             for(int lane=0;lane<BATCH_WIDTH;lane++)batch_names[lane]=batch_buf[lane];
             // [v2_drop_batchup] 同 mode1: 移除 batch_up 检测 + advance_ksa_n + 每 batch 状态重置。
             uint64_t i=L;
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+            i=zen5_shared::consume_batches(name,buf,nlen,L,R,advance_buf,score_candidate,
+                {epre_b, epre+evar*scl, epre+(evar-1)*scl, epre+evar*scl, uint64_t(clen)});
+#endif
             for(;R-i>=BATCH_WIDTH;i+=BATCH_WIDTH){
                 for(int lane=0;lane<BATCH_WIDTH;lane++){
 #if defined(PBB_ENCODING_COPY) && PBB_ENCODING_COPY
@@ -899,6 +914,14 @@ inline int engine_main(int argc,char**argv){
             }
             uint64_t i=L;
 #if PBB_HAS_SIMD
+#if defined(PBB_HAS_ZEN5_SUBPRE8)
+            if(count>first){
+                const auto& last=flex.slots.back();
+                const int offset=plen+int(last.offset);
+                i=zen5_shared::consume_batches(name,buf,nlen,L,R,advance,score_candidate,
+                    {plen, plen+int(flex.text.size()), offset, offset+int(last.width), last.radix()});
+            }
+#endif
             char batch_buf[4][512];
             const char* batch_names[4]={batch_buf[0],batch_buf[1],batch_buf[2],batch_buf[3]};
             for(;R-i>=4;i+=4){
