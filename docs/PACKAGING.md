@@ -48,7 +48,19 @@ MSVC chooses SIMD only after CPU and operating-system checks. Intel icpx is
 optional. Native binaries are only reused on the build host. Portable binaries
 can be reused on another Windows x64 host with matching source and file hashes.
 
-To produce pure with Python 3.12 (matching PBBMonitor.spec):
+For a full release use the project's **Python 3.12** environment, not the
+system default. If MSYS2 lacks the mingw64 package database, point the builder
+at a verified previous distribution's `runtime\mingw64` including `package-metadata`.
+The offline script builds the pure archive too. For example, from the repository root:
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py -c 'import sys, PyInstaller, pybind11; assert sys.version_info[:2] == (3,12)'
+& $py tools/make_pdfs.py
+& $py tools/package_offline.py --mingw-root 'D:\previous\PBB\runtime\mingw64'
+```
+
+To produce pure only with Python 3.12 (matching PBBMonitor.spec):
 
 ```powershell
 python -m pip install pyinstaller pybind11

@@ -136,14 +136,14 @@ class ConfigLocationTests(unittest.TestCase):
             self.assertTrue(saved.is_file(),f"应保存为 {saved}")
             self.assertEqual(ui.load_config(str(saved)),cfg)
 
-    def test_import_extensionless_toml_and_legacy_files_writes_toml_copies(self):
+    def test_import_opens_draft_and_writes_only_on_save(self):
         cfg = ui.load_config('config_football.toml')
         with tempfile.TemporaryDirectory(dir=build.BUILD_DIR) as directory:
             root = Path(directory)
             target = root / 'config'
             target.mkdir()
             selector = Mock()
-            extensions = ['', '.yaml', '.yml'] if find_spec('yaml') else ['']
+            extensions = ['', '.toml'] + (['.yaml', '.yml'] if find_spec('yaml') else [])
             for index, ext in enumerate(extensions):
                 with self.subTest(extension=ext):
                     source = root / ('personal' + ext)
@@ -156,6 +156,14 @@ class ConfigLocationTests(unittest.TestCase):
                         error.assert_not_called()
                         self.assertEqual(dialog.call_args.kwargs['filetypes'][0][1], '*.toml')
                     filename = f'personal_{index + 1}.toml' if index else 'personal.toml'
+                    self.assertFalse((target / filename).exists())
+                    self.assertEqual(selector.monitor._pending_editor_cfg, cfg)
+                    owner = SimpleNamespace(_editor_config=lambda: selector.monitor._pending_editor_cfg,
+                        editor=None, _editor_save_path=None, _confirm_affix_mismatch=Mock(return_value=True),
+                        editor_name_var=Mock(), _set_config_path=Mock(), _sync_config_controls=Mock(), status_var=Mock())
+                    with patch.object(ui, 'CONFIG_DIR', str(target)), patch.object(ui.messagebox, 'showerror') as error:
+                        ui.Monitor._save_editor(owner, name=filename)
+                        error.assert_not_called()
                     self.assertEqual(ui.load_config(str(target / filename)), cfg)
                     self.assertEqual(source.read_bytes(), original)
                     selector._open_editor_with_grab_handoff.assert_called_with(str(target / filename))

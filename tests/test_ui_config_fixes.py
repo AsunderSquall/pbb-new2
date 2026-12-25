@@ -48,7 +48,7 @@ class RangeValidationTests(unittest.TestCase):
         _validate_config(base_config(ranges=[{'start': 1000, 'end': 1000}]))
 
     def test_inverted_range_is_still_rejected(self):
-        with self.assertRaisesRegex(ConfigError, 'end 必须 >= start'):
+        with self.assertRaisesRegex(ConfigError, '结束值必须大于或等于起始值'):
             _validate_config(base_config(ranges=[{'start': 1000, 'end': 999}]))
 
     def test_prefix_range_with_equal_bounds_is_allowed(self):

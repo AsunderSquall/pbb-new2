@@ -22,8 +22,8 @@ class InputEdgesTests(unittest.TestCase):
 
     def test_reports_invalid_shapes_and_charset_units(self):
         for field, value, message in (
-            ('prefixes', [12], r'prefixes\[0\]'),
-            ('enumeration', {'mode': 1, 'variable_length': 1, 'ranges': [0]}, r'ranges\[0\]'),
+            ('prefixes', [12], '第 1 个前缀'),
+            ('enumeration', {'mode': 1, 'variable_length': 1, 'ranges': [0]}, '第 1 个全局区间'),
             ('character_set', {'single_char_length': 3, 'types': [8]}, 'Unicode 区间'),
             ('character_set', {'single_char_length': 3, 'types': [8],
                                'unicode_ranges': [{'start': 65, 'end': 70}]}, '必须为 3 字节'),
