@@ -92,11 +92,9 @@ if not exist ".venv\Scripts\python.exe" (
 
 REM Ensure deps every run (pip handles already-installed)
 if defined HAS_UV (
-    uv pip install --python .venv\Scripts\python.exe pyyaml setuptools pybind11 tomli >nul 2>&1
+    uv pip install --python .venv\Scripts\python.exe setuptools pybind11 "tomli; python_version < '3.11'" >nul 2>&1
 ) else (
-    .venv\Scripts\python -m pip install --quiet pyyaml setuptools pybind11 >nul 2>&1
-    python -c "import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)" 2>nul
-    if errorlevel 1 .venv\Scripts\python -m pip install --quiet tomli >nul 2>&1
+    .venv\Scripts\python -m pip install --quiet setuptools pybind11 "tomli; python_version < '3.11'" >nul 2>&1
 )
 
 REM ---- Run ----

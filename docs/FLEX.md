@@ -1,14 +1,22 @@
 # 多字符集格式
 
 `character_sets` 是名字到字符集配置的字典，每族沿用原 `character_set` 的字段。
-`format` 是按顺序拼接的列表：字符串表示固定内容，`{charset: 族名}` 表示一个可变位置。
+`format` 是按顺序拼接的列表：字符串表示固定内容，`{ charset = "族名" }` 表示一个可变位置。
 引用相同族多次仍是独立位置。字符串即使等于族名，也保持固定内容。
 
-```yaml
-character_sets:
-  数字: {single_char_length: 1, types: [1]}
-  汉字: {single_char_length: 3, types: [7], custom_values: 春夏秋冬}
-format: ["编号", {charset: 汉字}, "-", {charset: 数字}, {charset: 数字}]
+在 TOML 中，把顶层 `format` 放在第一个表头之前。完整配置见 `config/config_flex.example.toml`。
+
+```toml
+format = ["编号", { charset = "汉字" }, "-", { charset = "数字" }, { charset = "数字" }]
+
+[character_sets."数字"]
+single_char_length = 1
+types = [1]
+
+[character_sets."汉字"]
+single_char_length = 3
+types = [7]
+custom_values = "春夏秋冬"
 ```
 
 每族内部的枚举单元必须是相同**字节长度**，不同族可以不同宽度。
@@ -19,7 +27,7 @@ format: ["编号", {charset: 汉字}, "-", {charset: 数字}, {charset: 数字}]
 `enumeration.variable_length` 在格式模式下自动取可变位置数。
 旧 `character_set` 加 `variable_length` 配置完全沿用原路径；同时有 `format` 时使用新格式。
 
-- mode 1：右端位置先变化的混合进制枚举，范围按各位置字符数的乘积截断。`end: -1` 表示枚举全部可表示候选。
+- mode 1：右端位置先变化的混合进制枚举，范围按各位置字符数的乘积截断。`end = -1` 表示枚举全部可表示候选。
 - mode 2/4：从右侧选取乘积至少一百万的低位位置，其余高位每 chunk 随机一次，低位选随机起点后顺序进位一百万次。低位耗尽时回绕，候选可重复；mode 4 继续配对前后缀。
 - mode 3：同样区分高低位，高位每 chunk 随机一次，低位逐候选随机，不保证去重；尾 chunk 只处理请求数量。
 
@@ -47,24 +55,41 @@ Windows 关机/注销通知会触发一次保存，取消关机后仍能继续�
 
 ## 从文件导入
 
-随包提供 `config/config_words_sequential.yaml` 和外层 `charsets/` 四份词库，使用：
+随包提供 `config/config_words_sequential.toml` 和外层 `charsets/` 四份词库，使用：
 
-```yaml
-character_sets:
-  形容词: {single_char_length: 6, file: ../charsets/adjectives.txt}
-  名词: {single_char_length: 6, file: ../charsets/nouns.txt}
-  副词: {single_char_length: 6, file: ../charsets/adverbs.txt}
-  动词: {single_char_length: 6, file: ../charsets/verbs.txt}
-format: [{charset: 形容词}, "的", {charset: 名词}, {charset: 副词}, "地", {charset: 动词}]
+```toml
+format = [
+    { charset = "形容词" }, "的", { charset = "名词" },
+    { charset = "副词" }, "地", { charset = "动词" },
+]
+
+[character_sets."形容词"]
+single_char_length = 6
+file = "../charsets/adjectives.txt"
+
+[character_sets."名词"]
+single_char_length = 6
+file = "../charsets/nouns.txt"
+
+[character_sets."副词"]
+single_char_length = 6
+file = "../charsets/adverbs.txt"
+
+[character_sets."动词"]
+single_char_length = 6
+file = "../charsets/verbs.txt"
 ```
 
 该案例无前后缀，从0开始顺序枚举，动词最先变化。例如 `重要的经济必须地发展`。
 PP/PD同时参与筛选，阈值为8000/8800；其余阈值沿用生产配置。词库放在配置目录旁的 `charsets/`，移动时保留相对位置。
 
-```yaml
-character_sets:
-  词语: {single_char_length: 6, file: words.txt, file_format: lines}
-format: ["编号", {charset: 词语}]
+```toml
+format = ["编号", { charset = "词语" }]
+
+[character_sets."词语"]
+single_char_length = 6
+file = "words.txt"
+file_format = "lines"
 ```
 
 文件为 UTF-8（可带 BOM）。默认 `lines`：每行一个枚举单元，适合词语；行内空格保留，空行报错，末尾换行可省略。
@@ -76,8 +101,8 @@ format: ["编号", {charset: 词语}]
 UI 配置编辑器的“多字符集格式”页可启用格式、编辑族字典与格式列表（JSON）。
 页内两个导入按钮分别支持每行一个单元、逐字符；选择文本文件后自动推断字节宽度，再输入新的族名，随后在格式列表中引用该名字。
 基础页的单字符集与变量长度用于旧配置；启用格式时以新页为准。
-族字典与列表可保存为 YAML、JSON 或 TOML，配置选择器显示各族宽度和大小。
+推荐将配置保存为 TOML。配置选择器显示各族宽度和大小。
 
-示例：`python main.py -c config/config_flex.example.yaml`；重建仍使用 `python tools/rebuild_local.py`。
+示例：`python main.py -c config/config_flex.example.toml`；重建仍使用 `python tools/rebuild_local.py`。
 续测身份包含生产门控版本；QP二次扣分启用后，旧 QP−PP 或幻影硬门控生成的检查点不再兼容，应使用新的结果文件启动任务。
 `--vlen/--scl/--types/--custom-values` 不用于格式模式，请直接编辑对应族和格式。

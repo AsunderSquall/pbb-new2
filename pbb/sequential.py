@@ -1,4 +1,4 @@
-"""顺序模式（mode 1）的全局区间语义。
+"""按前缀顺序枚举时的全局区间语义（mode 1，或随机模式启用 prefix_order="sequential"）。
 
 用户口径（这就是本模块要保证的约定）：
 
@@ -33,6 +33,33 @@ def _u64(value) -> int:
     except (TypeError, ValueError):
         return 0
     return max(0, min(value, U64_MAX))
+
+
+PREFIX_ORDER_VALUES = ("random", "sequential")
+
+
+def prefix_order(cfg: dict) -> str:
+    """解析有效的前缀遍历方式（"random" 或 "sequential"）。
+
+    - ``mode == 1`` 恒为 ``"sequential"``；
+    - ``mode in (2, 3, 4)`` 优先看 ``enumeration.prefix_order``；
+    - 省略该字段时，带 ``prefix_ranges`` 的旧配置兼容视为 ``"sequential"``，
+      其余视为 ``"random"``。
+    """
+    en = (cfg or {}).get("enumeration") or {}
+    if en.get("mode") == 1:
+        return "sequential"
+    explicit = en.get("prefix_order")
+    if explicit in PREFIX_ORDER_VALUES:
+        return explicit
+    if en.get("prefix_ranges"):
+        return "sequential"
+    return "random"
+
+
+def is_prefix_sequential(cfg: dict) -> bool:
+    """是否按前缀顺序逐个遍历（启用全局总控制器与逐前缀区间）。"""
+    return prefix_order(cfg) == "sequential"
 
 
 def _charset_entries(config: dict) -> list:
@@ -96,16 +123,23 @@ def prefix_layout(cfg: dict) -> list[tuple[int, int]]:
 
 
 def _resolved_totals(cfg: dict, layout: list[tuple[int, int]], complete: int | None = None) -> list[int]:
-    """每个前缀的总量，截到实际可枚举空间，避免顺序编号回绕。"""
-    if complete is None:
+    """每个前缀的总量。
+
+    mode 1 截到实际可枚举空间，避免顺序编号回绕；随机模式（2/3/4）的显式 end
+    表示抽样次数，允许超过完整空间，仅在 ``end == -1`` 时用完整空间代入。
+    """
+    en = (cfg or {}).get("enumeration") or {}
+    is_mode1 = en.get("mode") == 1
+    needs_complete = is_mode1 or any(end == -1 for _start, end in layout)
+    if complete is None and needs_complete:
         complete = full_total(cfg)
     totals = []
     for start, end in layout:
         start = _u64(start)
         if end == -1:
-            totals.append(max(0, complete - start))
+            totals.append(max(0, (complete or 0) - start))
         else:
-            limit = min(_u64(end), complete) if complete else _u64(end)
+            limit = min(_u64(end), complete) if (is_mode1 and complete) else _u64(end)
             totals.append(max(0, limit - start))
     return totals
 
@@ -174,8 +208,10 @@ def effective_prefix_ranges(cfg: dict):
     layout = prefix_layout(cfg)
     if not layout:
         return []
-    complete = full_total(cfg)
-    if any(end == -1 for _start, end in layout) and complete == 0:
+    en = (cfg or {}).get("enumeration") or {}
+    needs_complete = any(end == -1 for _start, end in layout) or en.get("mode") == 1
+    complete = full_total(cfg) if needs_complete else None
+    if any(end == -1 for _start, end in layout) and not complete:
         return None
     sizes = _resolved_totals(cfg, layout, complete)
     window = (cfg['enumeration'].get('ranges') or [{}])[0]

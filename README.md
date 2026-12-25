@@ -2,8 +2,8 @@
 
 PBB 用真实名字计算属性、技能和评分，支持顺序及随机枚举、前后缀、队伍名、潜力筛选和特殊属性号收集。当前发布配置选择 QP、QD、PP、PD、CQD、CP、FP、WC、FS、PJ 十个评分族。图形界面提供进度、速度、排行榜、配置编辑和线程控制。
 
-支持具名多字符集与格式列表：固定字符串和 `{charset: 族名}` 可交错排列，族内枚举单元等宽。旧配置继续兼容，使用说明见 [多字符集格式](docs/FLEX.md)，可从 `config/config_flex.example.yaml` 开始。
-随包另提供 `config/config_words_sequential.yaml` 和 `charsets/` 词库，顺序枚举“形容词的名词副词地动词”，例如“重要的经济必须地发展”。所有随附测号配置均启用PP8000与PD8800。
+支持具名多字符集与格式列表：固定字符串和 `{ charset = "族名" }` 可交错排列，族内枚举单元等宽。旧配置继续兼容，使用说明见 [多字符集格式](docs/FLEX.md)，可从 `config/config_flex.example.toml` 开始。
+随包另提供 `config/config_words_sequential.toml` 和 `charsets/` 词库，顺序枚举“形容词的名词副词地动词”，例如“重要的经济必须地发展”。所有随附测号配置均启用PP8000与PD8800。
 
 ## 下载与放置
 
@@ -27,7 +27,7 @@ pure 的图形监控器自带运行所需的精简环境，可以独立启动；
 
 UI 的 Rebuild 只重建 UI 引擎。如果还要使用 CLI，关闭监控器后运行外层 **`rebuild.bat`**：它重建普通/UI 引擎及 Python 字符集模块，并同步监控器的二进制。
 
-`tune_quick.bat` 是精简测试，尝试的选项及确认轮数少于 full。测试脚本使用配置中的线程数，不自动扫描线程数。
+`tune_quick.bat` 是精简测试，尝试的选项及确认轮数少于 full。两种测试默认使用 `config/config_sby.toml`，按配置中的线程数运行。测速窗口会先显示所用配置的路径。要用自己的随机测号配置，可运行 `tune_full.bat --config sby.toml`。测速配置与 UI 和 CLI 的启动默认配置分开选择。
 
 ## 发布包文件结构
 
@@ -45,9 +45,10 @@ PBB/
 ├── 先读我.md / 先读我.pdf        极简说明
 ├── PACKAGING.md                  构建和发布说明
 ├── config/                      测号配置（要测什么）
-│   ├── config.yaml              外层 CLI 默认使用的配置
-│   ├── config_football.yaml      足球配置
-│   └── config.example.*          YAML/JSON/TOML 示例
+│   ├── config.toml              启动配置不可用时的备用配置
+│   ├── config_football.toml      UI 和 CLI 初始使用的足球配置
+│   ├── config_sby.toml           快速和完整测速的默认配置
+│   └── config.example.toml       TOML 配置示例
 ├── settings/                    应用设置（程序自己的选择/偏好，随包发布）
 │   ├── build_config.json         本机优化选择，初始未测试
 │   └── ui_settings.json          启动默认配置 + 新配置的默认评分阈值
@@ -115,7 +116,7 @@ src/
 
 ## 配置与编辑器
 
-支持 YAML、JSON、TOML。外层 `start_cli.bat` 不带参数时使用「启动默认配置」；直接运行 `main.py` 不指定 `-c` 时，同样先看 `settings/ui_settings.json` 的 `default_config`，再依次尝试 `config.yaml`、`config_football.yaml`、配置目录里第一个测号配置；UI 可选择配置文件。
+**推荐使用 TOML**。从 `config/config.example.toml` 复制一份并改名，即可创建个人配置。UI 和 CLI 共用「启动默认配置」，随包默认是 `config_football.toml`。快速和完整测速单独使用 `config_sby.toml`。
 
 编辑器只有一个**保存**按钮：目标由顶部的文件名输入框决定（改文件名即"另存为"，目录固定为 `config/`，缺扩展名补 `.toml`）。另存为已存在的文件时会先确认覆盖。保存成功会弹确认框，两个按钮「继续编辑」/「退出编辑」。各标签页（基础 / 前后缀 / 评分 / 输出 / 多字符集格式）都可纵向滚动，小屏上不用拉伸窗口。
 
@@ -132,17 +133,18 @@ src/
 - `character_set`：单个枚举单元的字节宽度（1～64）、类型、自定义内容及 Unicode 区间。自定义内容按字节宽度切分，每个单元必须是完整的 UTF-8 文本。单个 Unicode 码点最多占 4 个 UTF-8 字节，更长的单元可用自定义内容组合多个字符。
 - `enumeration`：枚举模式、可变单元数和范围。区间允许 `end == start`（空区间，测完后「自动更新 start」会写这种值）；`end < start` 仍然报错。
 - `enumeration.ranges[0]`（顺序模式）：**全局区间是唯一的总控制器**。`start` 表示"总量里已经测过多少、从哪开始"，`end` 是总量坐标的上界、`-1` 表示所有前缀的总量之和。`prefix_ranges` 只是各前缀的**布局**，程序永不修改它的 start/end；其中 `end = -1` 表示该前缀的完整字符集总量。全局坐标按前缀顺序累加（前缀 `p` 占 `[C_p, C_p + 总量_p)`），开跑时把全局 `[start, end)` 映射回各前缀的绝对区间。resume 与「自动更新 start」都只改全局 `start`。
+- `enumeration.prefix_order`（随机模式 2/3/4）：`random`（默认）会打乱前缀，不能编辑逐前缀区间；`sequential` 会按前缀顺序逐个测量，允许编辑 `prefix_ranges`，并复用全局 `ranges[0]` 作为总控制器。旧配置若带 `prefix_ranges` 但没有该字段，会兼容解释为 `sequential`。
 - `collection`：评分族、普通及潜力阈值、评分模式、特殊号收集规则。
 - `output`：文件名、是否输出分数、日志和速度设置。
 - `threads.worker_threads`：启动线程数，`-1` 表示自动检测逻辑 CPU 数。
 
-配置选择器里有「设为启动默认」：把当前选中配置的文件名记进 `settings/ui_settings.json`，之后打开界面就直接加载它；文件不存在时按 `config.yaml` → `config_football.yaml` → 第一个可用配置的顺序回退。
+在配置选择器中点击「设为启动默认」，文件名会记入 `settings/ui_settings.json`。如果该配置不可用，程序会依次尝试 `config.toml`、`config_football.toml` 和其他可用的 TOML 配置，最后再检查已有的 JSON 配置。
 
-`settings/ui_settings.json` 的 `collection` 段是**新配置的默认评分阈值**（初始值等于 `config_football.yaml` 的 collection）；「编辑新配置」用它填阈值。这份文件随版本控制并随发布包发布，改它就改了默认值。
+`settings/ui_settings.json` 的 `collection` 段是**新配置的默认评分阈值**（初始值等于 `config_football.toml` 的 collection）；「编辑新配置」用它填阈值。这份文件随版本控制并随发布包发布，改它就改了默认值。
 
 **两类文件分开放**：`config/` 只放**测号配置**（要测什么：队伍、前后缀、字符集、枚举范围、阈值……）；`settings/` 放**应用设置**——`build_config.json`（本机编译/调优选择）与 `ui_settings.json`（界面偏好）。旧包装把 `build_config.json` 放在 `config/` 下，仍然读得到，但新写入一律进 `settings/`。
 
-发布时 `config.yaml` 由足球配置生成。当前普通阈值为 QP5400、QD6200、PP8000、PD8800、CQD4000、CP4100、FP4200、WC4000、FS3900、PJ4100；潜力阈值为 CP4500、FP4600、WC4400、FS4300、PJ4500。其他初筛条件由当前评分源码决定。自动优化不修改这些门控或收集规则。
+发布时 `config.toml` 由足球配置生成。当前普通阈值为 QP5400、QD6200、PP8000、PD8800、CQD4000、CP4100、FP4200、WC4000、FS3900、PJ4100；潜力阈值为 CP4500、FP4600、WC4400、FS4300、PJ4500。其他初筛条件由当前评分源码决定。自动优化不修改这些门控或收集规则。
 
 QP按模型有效幻术熟练度与幻影属性强度作连续二次扣分，公式见“UI运行与输出”。不再使用 `QP-PP` 差值或幻影强度硬排除整名；其他评分族、潜力及属性收集继续按各自规则判断。输出列仍由 `score_list` 决定。
 
@@ -173,19 +175,19 @@ Unicode 区间在界面里每行填一段，用 `-` 连接两个端点，包含�
 
 引擎以一百万为 chunk 大小。模式2/4的尾 chunk 仍处理一百万候选，不能将不足一百万的范围长度直接当成精确处理量。局部空间小于处理量或不同 chunk 取到重叠空间时仍可能重复，模式2/4不保证全程去重。
 
-顺序枚举的区间端点最多能用无符号 64 位整数表示，`end: -1` 也受此上限约束。组合数超过上限时，可用多个任务分别固定部分位置，将剩余位置控制在可枚举范围内。随机模式指定 `seed` 后，chunk 种子由全局种子和任务编号派生。比较结果需要同时固定字符集、前后缀、范围和其他配置；输出顺序及 UI 同分名字的到达顺序可能随线程调度变化。
+顺序枚举的区间端点最多能用无符号 64 位整数表示，`end = -1` 也受此上限约束。组合数超过上限时，可用多个任务分别固定部分位置，将剩余位置控制在可枚举范围内。随机模式指定 `seed` 后，chunk 种子由全局种子和任务编号派生。比较结果需要同时固定字符集、前后缀、范围和其他配置；输出顺序及 UI 同分名字的到达顺序可能随线程调度变化。
 
 ### 评分和收集
 
-`score_list` 选择计算族；可用名称为 `qp,qd,pp,pd,cqd,cp,fp,wc,fs,pj`，`rh` 为 `fs` 别名。留空会提示「评分族为空，测号文件不会产生任何输出！」。`score_mode: all` 按计划计算；`any` 遇到达标族后停止后续族，会改变计算和输出语义，不能作为保持语义的提速手段。
+`score_list` 选择计算族；可用名称为 `qp,qd,pp,pd,cqd,cp,fp,wc,fs,pj`，`rh` 为 `fs` 别名。留空会提示「评分族为空，测号文件不会产生任何输出！」。`score_mode = "all"` 按计划计算；`any` 遇到达标族后停止后续族，会改变计算和输出语义，不能作为保持语义的提速手段。
 
 评分族非空时，图形编辑器保存会自动补上有正阈值（`min_*` 或 `ptt_*`）的族。要停算其中某一族，请把该族阈值改回 0，再从评分族栏删掉。手工编辑非空 `score_list` 时，有正阈值的族也必须列出。清空评分族栏可以停算全部评分族。
 
-`collect_mode: 0` 关闭特殊号收集，`1` 使用预设规则并将特殊号追加到 `out/blue.txt`。预设收集与 `score_list` 独立。以前使用自定义阈值的配置（`collect_mode: 2`）会按关闭处理。
+`collect_mode = 0` 关闭特殊号收集，`1` 使用预设规则并将特殊号追加到 `out/blue.txt`。预设收集与 `score_list` 独立。以前使用自定义阈值的配置（`collect_mode = 2`）会按关闭处理。
 
 ## 自动测试与重建
 
-自动测试目前使用 GCC，按 CPU 支持情况尝试过滤路径、指令集、KSA、编码复制、属性比较和编译选项等组合。每接受一项改变，后续试验基于当前累积组合。它是局部搜索，不保证全局最快；具体候选、确认轮数和正确性覆盖见 `source/AUTOTUNE.md`。
+自动测试目前使用 GCC，按 CPU 支持情况尝试过滤路径、指令集、KSA、编码复制、属性比较和编译选项等组合。每接受一项改变，后续试验基于当前累积组合。它是局部搜索，不保证全局最快。具体候选、确认轮数和正确性覆盖见 `source/docs/AUTOTUNE.md`。
 
 输入速度只用于规划测试量：初始按输入吞吐量的90%估算，范围取整到一百万的倍数，至少一百万。编译时间另计。期望分钟数是软目标，超出后继续完成计划测试及最终确认；错误或用户中断不会发布未完成选择。
 
@@ -207,20 +209,20 @@ UI 左侧的启动线程、范围终点和结果文件会用于当前任务，�
 
 收起状态的Top1保持无边框的文字外观，可划选后Ctrl+C复制，也可Ctrl+A全选。旁边的小“复制”按钮复制当前第一名的完整`名字@队伍`，不附加评分；暂无数据时按钮禁用。
 
-CLI 文件名 `-` 表示时间戳，`+` 表示随机名，其他值使用指定名称。UI 按左侧“结果文件”文本使用文件名。`output_xp: 0` 只写名字与队伍，1附加实际被计算评分族的整数分数；列按 `qp qd pp pd cqd cp fp wc fs pj` 的固定顺序取被计算的子集，并非固定只有 XP/XD 两列。
+CLI 文件名 `-` 表示时间戳，`+` 表示随机名，其他值使用指定名称。UI 按左侧“结果文件”文本使用文件名。`output_xp = 0` 只写名字与队伍，1附加实际被计算评分族的整数分数；列按 `qp qd pp pd cqd cp fp wc fs pj` 的固定顺序取被计算的子集，并非固定只有 XP/XD 两列。
 
 普通结果为 `名字@队伍名`，后接可选分数。具体输出目录见发布结构一节。CLI 的 `--output-dest` 可选 `file`（默认）、`stdout`、`both`；stdout 模式使用临时目录，不保留结果文件。
 
 ## 源码运行与命令行
 
-自行运行源码需要 Python、`pybind11`、`PyYAML` 和 C++17 编译器。TOML 读取使用 Python 3.11+ 的标准库；更早 Python 的 CLI 需 `tomli`，UI 使用标准库 `tomllib`。随包环境为 Python 3.12。
+自行运行源码需要 Python 3.10+、`pybind11` 和 C++17 编译器。Python 3.11 及以上使用标准库 `tomllib` 读取 TOML，Python 3.10 需要安装 `tomli`。随包环境为 Python 3.12。
 
 开发仓库可用 `run.bat` 或 `run.sh` 完成环境准备和 CLI 启动；`-y` 跳过脚本的安装确认。发布包用户优先使用外层入口，不需要重新克隆仓库。
 
 ```powershell
 # 在源码目录执行；发布包可使用 ../runtime/python/python.exe
-python -m pip install pybind11 PyYAML
-python main.py -c config_football.yaml --range-end 1000000
+python -m pip install pybind11 "tomli; python_version < '3.11'"
+python main.py -c config_football.toml --range-end 1000000
 python ui.py
 ```
 
@@ -228,7 +230,7 @@ python ui.py
 
 命令行与界面共用同一套默认值：
 
-- **不带 `-c`** 时按「`settings/ui_settings.json` 里的启动默认 → `config.yaml` → `config_football.yaml` → `config/` 里第一个测号配置」选配置；外层的 `start_cli.bat` 直接双击也能跑（没有随包运行时就用 PATH 里的 `python`）。
+- **不带 `-c`** 时使用界面的启动默认配置。双击外层的 `start_cli.bat` 即可运行。没有随包运行时，脚本会尝试 PATH 里的 `python`。
 - **`--range-start/--range-end` 在顺序模式下也生效**：它们改的是配置里的**全局**区间（已测数量 / 预计总量），再按前缀布局映射成各前缀的绝对区间；随机模式照旧直接改编号区间。
 - **「自动更新 start」默认开启**：测号过程中每处理 0.01T（10^10 个候选）就把进度写回配置的全局 `start`，中途断电/崩溃最多损失 0.01T；写盘由引擎自己的进度行触发，不轮询、不占线程。`--no-auto-start` 可以关掉（关掉后跑完也不回写）。
 

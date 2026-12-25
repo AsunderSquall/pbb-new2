@@ -39,7 +39,7 @@ class StartUpdaterTests(unittest.TestCase):
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory(dir=str(paths.BUILD_DIR))
         self.directory = Path(self._temp.name)
-        self.path = self.directory / "config.yaml"
+        self.path = self.directory / "config.toml"
         self.cfg = copy.deepcopy(BASE_CONFIG)
         # 阈值放大到 0.01T 之外，避免被全局 end 截断干扰断言。
         self.cfg["enumeration"]["ranges"] = [{"start": 100, "end": 10 ** 13}]
@@ -114,18 +114,28 @@ class DefaultConfigPathTests(unittest.TestCase):
         save_config(self.root / "config" / name, cfg)
 
     def test_uses_ui_settings_default_config(self):
-        self.write_config("config_football.yaml")
-        self.write_config("mine.yaml")
-        build_settings.write_ui_settings({"default_config": "mine.yaml"}, self.root) \
+        self.write_config("config_football.toml")
+        self.write_config("mine.toml")
+        build_settings.write_ui_settings({"default_config": "mine.toml"}, self.root) \
             if hasattr(build_settings, "write_ui_settings") else None
         (self.root / "settings").mkdir(exist_ok=True)
         (self.root / "settings" / "ui_settings.json").write_text(
-            '{"default_config": "mine.yaml"}', encoding="utf8")
-        self.assertEqual(build_settings.default_config_path(self.root).name, "mine.yaml")
+            '{"default_config": "mine.toml"}', encoding="utf8")
+        self.assertEqual(build_settings.default_config_path(self.root).name, "mine.toml")
+
+    def test_without_explicit_choice_prefers_toml_and_skips_invalid_files(self):
+        for name in ("a.json", "config_football.toml", "config.toml", "mine.toml"):
+            self.write_config(name)
+        (self.root / "config/config.yaml").write_text("{}", encoding="utf8")
+        self.assertEqual(build_settings.default_config_path(self.root).name, "config.toml")
+        (self.root / "config/config.toml").write_text("bad [", encoding="utf8")
+        self.assertEqual(build_settings.default_config_path(self.root).name, "config_football.toml")
+        (self.root / "config/config_football.toml").unlink()
+        self.assertEqual(build_settings.default_config_path(self.root).name, "mine.toml")
 
     def test_falls_back_to_config_football(self):
-        self.write_config("config_football.yaml")
-        self.assertEqual(build_settings.default_config_path(self.root).name, "config_football.yaml")
+        self.write_config("config_football.toml")
+        self.assertEqual(build_settings.default_config_path(self.root).name, "config_football.toml")
 
     def test_ignores_non_search_files_and_returns_none(self):
         (self.root / "settings").mkdir(exist_ok=True)
@@ -141,7 +151,7 @@ class CliAutoStartTests(unittest.TestCase):
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory(dir=str(paths.BUILD_DIR))
         self.directory = Path(self._temp.name)
-        self.path = self.directory / "small.yaml"
+        self.path = self.directory / "small.toml"
         cfg = copy.deepcopy(BASE_CONFIG)
         cfg["enumeration"]["ranges"] = [{"start": 0, "end": 2_000_000}]
         save_config(self.path, cfg)

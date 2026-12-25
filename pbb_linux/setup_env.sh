@@ -14,7 +14,7 @@ for arg in "$@"; do
             cat <<'EOF'
 用法: ./setup_env.sh [--skip-build]
 
-创建或检查 runtime/miniconda，安装 pybind11、PyYAML，检查 g++，
+创建或检查 runtime/miniconda，安装 pybind11 和 TOML 读取依赖，检查 g++，
 并默认编译 source/build 下的 CLI 引擎和 Python 模块。
 EOF
             exit 0
@@ -66,10 +66,14 @@ if ! command -v g++ >/dev/null 2>&1; then
 fi
 
 echo "[setup] Python: $($PYTHON --version 2>&1)"
-"$PYTHON" -m pip install --quiet pybind11 PyYAML
+"$PYTHON" -m pip install --quiet pybind11 "tomli; python_version < '3.11'"
 "$PYTHON" - <<'PY'
-import pybind11, yaml
-print(f"[setup] pybind11 {pybind11.__version__}, PyYAML {yaml.__version__}")
+import pybind11
+try:
+    import tomllib
+except ImportError:
+    import tomli as tomllib
+print(f"[setup] pybind11 {pybind11.__version__}, TOML ({tomllib.__name__})")
 PY
 
 chmod +x "$ROOT"/*.sh "$ROOT/source/run.sh" 2>/dev/null || true

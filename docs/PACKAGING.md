@@ -23,14 +23,14 @@ extract both ZIPs into the same parent directory, merging their PBB/ folders.
 runtime/, source/, config/, settings/, out/ and PBBMonitor/ must be siblings. Users with a compiler
 are strongly encouraged to Rebuild once on their own machine for performance.
 The pure package also includes charsets/ beside config/. The supplied
-config_words_sequential.yaml references these four word lists with ../charsets/;
+config_words_sequential.toml references these four word lists with ../charsets/;
 keep both folders together. All bundled search configurations enable PP8000
 and PD8800, including the named-family examples.
-Install Python 3.10+, pybind11, PyYAML, and a C++17 compiler to rebuild:
+Use TOML for search and benchmark configurations. Rebuilding requires Python 3.10+, pybind11 and a C++17 compiler. Python 3.10 also needs tomli.
 
 ```powershell
-python -m pip install pybind11 PyYAML
-python main.py -c config.example.yaml --rebuild
+python -m pip install pybind11 "tomli; python_version < '3.11'"
+python main.py -c config.example.toml --rebuild
 python ui.py
 ```
 
@@ -51,11 +51,11 @@ can be reused on another Windows x64 host with matching source and file hashes.
 To produce pure with Python 3.12 (matching PBBMonitor.spec):
 
 ```powershell
-python -m pip install pyinstaller pybind11 PyYAML
-python package_release.py
+python -m pip install pyinstaller pybind11
+python tools/package_release.py
 ```
 
-Run `python package_offline.py` to produce both independent components and verify
+Run `python tools/package_offline.py` to produce both independent components and verify
 the merged layout with the bundled Python/compiler. **Archive names end with the
 version number**: PBB-windows-x64-pure-<version>.zip and
 PBB-windows-x64-environment-<version>.zip, where <version> is read from the
@@ -97,14 +97,17 @@ Every release starts with `build_config.json` set to `tested: false` and
 any local tested selection with this fresh configuration. Portable builds ignore
 local tuning choices.
 
+Both tune_quick.bat and tune_full.bat use `config/config_sby.toml` by default.
+Pass `--config config_football.toml` to benchmark the football workload.
+The UI and CLI startup configuration is independent of this choice.
 In source/ or the offline package, run tune_quick.bat or tune_full.bat and enter
 the previous full-task speed in T/day (a decimal is accepted) and the desired
 test duration in minutes. Compilation is timed separately and excluded from
 this soft target; testing continues after it expires. Recommended duration is
 20 minutes. Initial candidate volume uses 90% of the entered throughput.
 A completed run publishes the cumulative, verified selection to
-settings/build_config.json. Search configs (config.yaml, config_football.yaml,
-config.example.*) live in the outer PBB/config/; app settings
+settings/build_config.json. Search configs (config.toml, config_football.toml,
+config_sby.toml, config.example.toml) live in the outer PBB/config/; app settings
 (build_config.json, ui_settings.json) live in PBB/settings/.
 There are no extra config copies in source/ or PBBMonitor/_internal/.
 Native Rebuild reads settings/build_config.json for both ordinary and UI engines.
@@ -113,6 +116,6 @@ Machine/compiler/source
 checks prevent another host from silently using the selection. See AUTOTUNE.md
 for installation, rollback, and isolated evaluation.
 
-The editor offers "保存到当前文件" (preserving YAML/JSON/TOML format) and
-"保存到 config.yaml" (writing config/config.yaml and selecting it). Charset types
-are multiple-choice checkboxes; custom/Unicode inputs appear only when selected.
+The editor saves files in `config/` and adds `.toml` to names without an extension.
+Change the filename before clicking “保存” to save a copy. Existing files keep their
+original format. The editor shows custom and Unicode inputs when selected.

@@ -63,8 +63,8 @@ class StartUpdater:
         if ranges:
             self.base = int(ranges[0].get('start', 0) or 0)
         try:
-            if self.origin['enumeration']['mode'] == 1:
-                from . import sequential
+            from . import sequential
+            if sequential.is_prefix_sequential(self.origin):
                 _start, self.end = sequential.global_bounds(self.origin)
             elif ranges and ranges[0].get('end', -1) >= 0:
                 self.end = ranges[0]['end']

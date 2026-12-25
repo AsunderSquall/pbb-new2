@@ -1,6 +1,6 @@
 # ======== PBB 名字评分测号器 — TOML 配置示例 ========
-# 用法: python3 main.py -c test-config.toml
-# 或:   python3 main.py -c test-config.toml --threads 8
+# 用法: python3 main.py -c config.example.toml
+# 或:   python3 main.py -c config.example.toml --threads 8
 #
 # 格式说明: TOML 使用 # 注释, 是目前最简洁的配置格式。
 #           需要 Python 3.11+ (内置 tomllib) 或 pip install tomli。
@@ -13,12 +13,12 @@ debug_mode = 0
 team_name = "test"
 
 # ──────── 前缀/后缀 ────────
-# 每个前缀独立枚举, 可添加多个并发
+# 顺序模式遍历每个前缀，随机模式每个分块抽取一个前缀
 # name: 前缀内容, '+' = 无前缀
 [[prefixes]]
 name = "test-"
 
-# 每个后缀与每个前缀配对
+# 模式 1 和 4 按序号配对，模式 2 和 3 随机选择后缀
 # name: 后缀内容, '+' = 无后缀
 [[suffixes]]
 name = "+"

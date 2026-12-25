@@ -58,7 +58,7 @@ class AffixEditorTests(unittest.TestCase):
     # 包起来并 withdraw，避免弹窗；同时 patch 掉字体、窗口图标等与断言无关的副作用，
     # 并用固定的足球配置替换 load_config，得到 3 前缀 / 1 后缀的模式4 场景。
     def setUp(self):
-        cfg = load_config("config_football.yaml")
+        cfg = load_config("config_football.toml")
         cfg["enumeration"]["mode"] = 4
         cfg["prefixes"] = [{"name": "A"}, {"name": "B"}, {"name": "C"}]
         cfg["suffixes"] = [{"name": "X"}]

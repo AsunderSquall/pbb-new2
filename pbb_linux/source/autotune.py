@@ -1,6 +1,6 @@
 """PBB host-local paired autotuning with persistent build choices.
 
-python autotune.py --mode quick --config config_football.yaml --speed 6.1 --minutes 10
+python autotune.py --mode quick --speed 6.1 --minutes 10
 python autotune.py --install-from build/autotune/<run>
 """
 import argparse
@@ -17,6 +17,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 import build_settings
+from config_schema import load_config
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT = build_settings.DEFAULTS
@@ -43,17 +44,6 @@ def choose(pairs, minimum, required_wins):
 
 def flags_for(base, switches):
     return build_settings.apply_flags(base,dict(DEFAULT,**switches))
-
-
-def load_config(path):
-    suffix = Path(path).suffix.lower()
-    if suffix in ('.yaml', '.yml'):
-        import yaml
-        return yaml.safe_load(Path(path).read_text(encoding='utf8'))
-    if suffix == '.toml':
-        import tomllib
-        return tomllib.loads(Path(path).read_text(encoding='utf8'))
-    return json.loads(Path(path).read_text(encoding='utf8'))
 
 
 def candidate_count(speed_tday, seconds, multiplier=1):
@@ -324,15 +314,22 @@ class Tuner:
             print(label, i+1, f'{change:+.3%}', flush=True)
         return pairs
 
+    def _plan_performance(self, speed_tday):
+        """按随机模式的总吞吐量设置测速区间，初始规划和后续调速使用同一规则。"""
+        start = self.task['range_L']
+        if isinstance(start, list):
+            raise ValueError('Per-prefix ranges are not yet supported by autotune')
+        start = max(0, int(start))
+        # 模式 2/3/4 每个分块只抽取一对前后缀，同一区间只处理一次。
+        self.count = candidate_count(speed_tday * .9, self.planned_seconds)
+        if start + self.count >= 2**64:
+            raise ValueError('测速范围超过 2^64-1，请减小测试时长或更换起点较小的配置')
+        self.performance = dict(self.task, range_L=start, range_R=start + self.count, seed=SEEDS[0])
+
     def main(self):
         switches = self.initial.copy()
         self.reference = current = self.compile(switches)
         self.verify(current)
-        start = self.task['range_L']
-        if isinstance(start,list):
-            raise ValueError('Per-prefix ranges are not yet supported by autotune')
-        start = max(0,int(start))
-        multiplier = len(self.task['prefixes'])*len(self.task['suffixes'])
         capabilities=dict(avx512=all(self.build._cpu_supports(self.compiler,f) for f in ('avx512f','avx512bw')),
                           vbmi2=bool(self.build._cpu_supports(self.compiler,'avx512vbmi2')),
                           vl=bool(self.build._cpu_supports(self.compiler,'avx512vl')))
@@ -347,15 +344,12 @@ class Tuner:
         final_rounds=4 if self.args.mode=='quick' else 6
         units=trials_per_pass*passes_count*(2*rounds+1)+(2*final_rounds+1)
         self.planned_seconds=max(.05,self.left()*.80/max(1,units))
-        self.count=candidate_count(self.args.speed*.9,self.planned_seconds,multiplier)
-        if start+self.count >= 2**64:
-            raise ValueError('测速范围超过 2^64-1，请减小测试时长或更换起点较小的配置')
-        self.performance=dict(self.task,range_L=start,range_R=start+self.count,seed=SEEDS[0])
+        self._plan_performance(self.args.speed)
         save(self.run/'test_plan.json',dict(speed_tday=self.args.speed,test_minutes=self.args.minutes,
             planning_speed_tday=self.args.speed*.9,speed_factor=.9,time_limit='soft',
             planned_trials=trials_per_pass*passes_count,measurement_units=units,
             seconds_per_task=self.planned_seconds,candidates_per_range=self.count,rounding_unit=1000000,
-            formula='T/day * 0.9 * 1e12 / 86400 * seconds_per_task / affix_combinations'))
+            formula='T/day * 0.9 * 1e12 / 86400 * seconds_per_task'))
         save(self.run/'build_config.progress.json',dict(build_settings.fresh(),status='testing',options=switches))
         # Each pass visits O(n) neighbors; full mode revisits in reverse order.
         passes = [keys] if self.args.mode == 'quick' else [keys,list(reversed(keys))]
@@ -375,8 +369,7 @@ class Tuner:
                     if accepted:
                         switches,current = proposed,candidate
                         speed=statistics.median(self.last_rates[current])
-                        self.count=candidate_count(speed*.9*86400/1e12,self.planned_seconds,multiplier)
-                        self.performance['range_R']=start+self.count
+                        self._plan_performance(speed * 86400 / 1e12)
                     save(self.run/'build_config.progress.json',dict(build_settings.fresh(),status='testing',
                         options=dict(switches),completed_trials=len(self.trials)))
                     self.flush()
@@ -415,6 +408,7 @@ class Tuner:
 
     def report(self,result):
         lines=['# PBB 自动测评结果','',f'状态：{result["status"]}；目标：{self.args.target}；线程保持 {result["threads"]}。',
+               '', f'测速配置 `{result["config"]}`', '',
                f'测试耗时 {result["test_seconds"]:.1f}s；测试预算 {self.args.minutes*60}s；编译 {result["compile_seconds"]:.1f}s（不计入预算）；总耗时 {result["elapsed"]:.1f}s。','',
                '逐项测试的原始速度、完整输出排序哈希、汇总、UI协议和运行参数见 measurements.json / runs/。',
                '邻居试验均先编译和正确性检查，再预热、正反交错配对；只保留达到重复确认条件的收益。','']
@@ -502,9 +496,9 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode',choices=['quick','full'],default='quick')
     config_root=build_settings.config_root(ROOT)
-    default_config=config_root/'config.yaml'
-    if not default_config.is_file():default_config=config_root/'config_football.yaml'
-    parser.add_argument('--config',default=str(default_config))
+    default_config = config_root / build_settings.DEFAULT_TUNE_CONFIG
+    parser.add_argument('--config', default=str(default_config),
+                        help=f'测速配置文件，推荐 TOML，默认使用 {default_config.name}')
     parser.add_argument('--target',choices=['standard'],default='standard', help='Linux 仅支持 CLI 引擎')
     parser.add_argument('--speed',type=float,help='Previous real engine throughput in T/day (float)')
     parser.add_argument('--minutes',type=float,help='Expected testing minutes (soft target), excluding compilation; recommended 20')
@@ -528,6 +522,7 @@ def main():
     if not config_path.is_file():
         parser.error(f'配置文件不存在：{config_path}')
     args.config = str(config_path.resolve())
+    print(f'本次测速使用 {args.config}', flush=True)
     try:
         if args.speed is None:
             args.speed = float(input('此前测号速度是多少 T/day？（浮点数，例如 1.5）：'))

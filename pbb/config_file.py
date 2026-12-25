@@ -1,8 +1,8 @@
-"""测号配置的读写：按文件扩展名在 YAML / JSON / TOML 之间原样保留格式。
+"""测号配置默认使用 TOML，已有文件按扩展名保留格式。
 
 **为什么单独一个模块**：界面和命令行都要写配置（「自动更新 start」、编辑器保存、
 `main.py` 的自动更新 start），而 ``pbb/ui.py`` 会连带拉起 Tk —— 命令行里 import 它
-既浪费又可能在没有显示环境时直接失败。这里只依赖标准库（与可选的 PyYAML），
+既浪费又可能在没有显示环境时直接失败。默认读写使用 TOML，
 两边共用同一套"保留原格式 + 原子替换"的写盘逻辑，避免两份实现漂移。
 """
 import json
@@ -11,8 +11,26 @@ from pathlib import Path
 import tempfile
 
 
+def _toml_parser():
+    """Python 3.10 读写 TOML 都使用 tomli 校验。"""
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib
+    return tomllib
+
+
+def _legacy_yaml():
+    """只有打开或更新旧文件时才需要额外的解析器。"""
+    try:
+        import yaml
+    except ImportError as exc:
+        raise ValueError('当前环境无法处理该旧格式，推荐使用 TOML 配置。') from exc
+    return yaml
+
+
 def load_config(path, base_dir=None) -> dict:
-    """按扩展名读取 YAML / JSON / TOML 配置。
+    """按扩展名读取配置，导入无扩展名文件时按 TOML 解析。
 
     ``base_dir`` 用于把相对路径解析到配置目录（界面里选中的往往只是一个裸文件名）；
     传 None 表示按当前工作目录解析。读完后统一走 ``flex.resolve_files``，把字符集
@@ -22,22 +40,23 @@ def load_config(path, base_dir=None) -> dict:
     if base_dir is not None and not os.path.isabs(path):
         path = os.path.join(os.fspath(base_dir), path)
     suffix = os.path.splitext(path)[1].lower()
-    if suffix == '.toml':
-        try:
-            import tomllib
-        except ImportError:
-            import tomli as tomllib
+    if suffix in ('.toml', ''):
         with open(path, 'rb') as handle:
-            cfg = tomllib.load(handle)
+            cfg = _toml_parser().load(handle)
     else:
         with open(path, 'r', encoding='utf-8') as handle:
-            cfg = json.load(handle) if suffix == '.json' else __import__('yaml').safe_load(handle)
+            if suffix == '.json':
+                cfg = json.load(handle)
+            elif suffix in ('.yaml', '.yml'):
+                cfg = _legacy_yaml().safe_load(handle)
+            else:
+                raise ValueError('不支持该配置格式，推荐使用 .toml 文件。')
     from .flex import resolve_files
     return resolve_files(cfg, path)
 
 
 def save_config(path, cfg) -> None:
-    """保存配置到指定文件，保留该文件原有的格式（YAML / JSON / TOML）。
+    """保存配置到指定文件，保留该文件原有的格式。
 
     TOML 没有标准库写入器，这里手写最小序列化器：只支持配置里实际用到的标量、列表与
     单层内联表；遇到其它类型直接抛 ValueError。写盘前先 tomllib.loads 自校验一遍，并
@@ -46,13 +65,10 @@ def save_config(path, cfg) -> None:
     target = Path(path)
     suffix = target.suffix.lower()
     if suffix in ('.yaml', '.yml'):
-        import yaml
-        text = yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False)
+        text = _legacy_yaml().safe_dump(cfg, allow_unicode=True, sort_keys=False)
     elif suffix == '.json':
         text = json.dumps(cfg, ensure_ascii=False, indent=2) + '\n'
-    elif suffix == '.toml':
-        import tomllib
-
+    elif suffix in ('.toml', ''):
         def quoted(string):
             return json.dumps(string, ensure_ascii=False).replace('\x7f', r'\u007F')
 
@@ -68,12 +84,12 @@ def save_config(path, cfg) -> None:
             if isinstance(item, dict):
                 return '{' + ', '.join(quoted(k) + ' = ' + value(v)
                                        for k, v in item.items()) + '}'
-            raise ValueError('TOML 无法保存此类型，请使用 config.yaml。')
+            raise ValueError(f'TOML 无法保存 {type(item).__name__} 类型，请检查配置值。')
         text = '\n'.join(quoted(k) + ' = ' + value(v)
                          for k, v in cfg.items()) + '\n'
-        tomllib.loads(text)  # Check serialization before replacing the current file.
+        _toml_parser().loads(text)  # 替换原文件前先验证序列化结果。
     else:
-        raise ValueError('请选择 .yaml、.yml、.json 或 .toml 配置文件。')
+        raise ValueError('不支持该配置格式，推荐使用 .toml 文件。')
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf8', dir=target.parent,

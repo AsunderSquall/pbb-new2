@@ -9,7 +9,32 @@ engine.hpp 键名 = CONFIG_MAP 的 engine_key 列，也在此处核验。
 """
 from __future__ import annotations
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+
+def load_config(path):
+    """CLI 与自动测速共用的配置读取器，默认使用 TOML。"""
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix in ('.toml', ''):
+        try:
+            import tomllib
+        except ImportError:
+            import tomli as tomllib
+        with path.open('rb') as f:
+            return tomllib.load(f)
+    if suffix == '.json':
+        import json
+        return json.loads(path.read_text(encoding='utf8'))
+    if suffix in ('.yaml', '.yml'):
+        try:
+            import yaml
+        except ImportError as exc:
+            raise ValueError('当前环境无法处理该旧格式，推荐使用 TOML 配置。') from exc
+        return yaml.safe_load(path.read_text(encoding='utf8'))
+    raise ValueError('不支持该配置格式，推荐使用 .toml 文件。')
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 单字段定义

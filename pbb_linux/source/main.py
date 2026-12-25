@@ -3,7 +3,7 @@
 PBB 名字评分测号器 — Python 编排层.
 
 职责:
-  1. 解析配置文件 (JSON/YAML/TOML 三格式) + 命令行覆盖
+  1. 解析配置文件 (推荐 TOML) + 命令行覆盖
   2. 校验配置合法性
   3. 调用 engine.run() 启动 C++ 子进程
   4. 统计并输出结果
@@ -11,22 +11,22 @@ PBB 名字评分测号器 — Python 编排层.
 编译由 build.py 负责, 依赖由 run.sh/run.bat 安装到 .venv。
 
 用法:
-  ./run.sh -c config.yaml --threads 8    # Linux/Termux
-  run.bat -c config.yaml                 # Windows
-  python3 main.py -c config.yaml         # 直接调用
-  python3 main.py                         # 自动查找 config.json/yaml/toml
+  ./run.sh -c config_football.toml --threads 8    # Linux/Termux
+  run.bat -c config_football.toml        # Windows
+  python3 main.py -c config_football.toml # 直接调用
+  python3 main.py                         # 自动查找 TOML 配置
 
 config → engine 键名映射: 见 config_schema.py (CONFIG_MAP)，唯一定义处。
 新增配置字段只需在 CONFIG_MAP 加一行，main.py 和 engine.py 自动同步。
 """
-import json, os, sys, time, argparse, uuid, unicodedata
+import os, sys, time, argparse, uuid, unicodedata
 from datetime import datetime
 from typing import Any, Optional
 
 from build import ensure_all          # 编译模块
 from engine import EngineError, _custom_bytes, _plan_families, _split_trailing_ints, run as run_engine, validate_charset
 from config_schema import (           # config→engine 映射唯一真相源
-    CONFIG_MAP, read_config, engine_default,
+    CONFIG_MAP, load_config, read_config, engine_default,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -653,7 +653,7 @@ def main():
     # ── 1. 解析命令行 ──
     parser = argparse.ArgumentParser(description="PBB 名字评分测号器")
     parser.add_argument("-c", "--config", default=None,
-                        help="配置文件路径 (默认依次尝试 config.json/yaml/toml)")
+                        help="测号配置文件路径，推荐 TOML，默认使用 config.toml")
     parser.add_argument("--rebuild", action="store_true", help="强制重编 C++ 引擎")
     parser.add_argument("--threads", type=int, help="覆盖: threads.worker_threads (-1=自动)")
     parser.add_argument("--team", help="覆盖: team_name")
@@ -683,22 +683,19 @@ def main():
     os.environ.pop("PBB_SRC_DIR", None)
 
     # ── 3. 解析配置文件 ──
-    try: import yaml; HAS_YAML = True
-    except ImportError: HAS_YAML = False
-
     config_path = args.config
     if config_path is not None and not os.path.isabs(config_path) and not os.path.exists(config_path):
         candidate = os.path.join(build_settings.config_root(BASE_DIR), config_path)
         if os.path.isfile(candidate):config_path = candidate
     if config_path is None:
-        for name in ("config.json", "config.yaml", "config.toml"):
+        for name in ("config.toml", "config_football.toml", "config.json"):
             candidate = os.path.join(build_settings.config_root(BASE_DIR), name)
             if os.path.exists(candidate):
                 config_path = candidate
                 break
         if config_path is None:
-            print("ERROR: 未找到配置文件 (尝试了 config.json/yaml/toml)", file=sys.stderr)
-            print("  提示: 复制 config.example.* → config.* 并修改", file=sys.stderr)
+            print("ERROR: 未找到配置文件，请使用 -c 指定 TOML 配置", file=sys.stderr)
+            print("  提示: 从 config/config.example.toml 复制一份到 config/config.toml 并修改", file=sys.stderr)
             sys.exit(1)
         print(f"[main] Auto config: {config_path}", file=sys.stderr)
     elif not os.path.exists(config_path):
@@ -707,17 +704,7 @@ def main():
 
     config_path = os.path.abspath(config_path)
     try:
-        suffix = os.path.splitext(config_path)[1].lower()
-        if suffix in ('.yaml', '.yml'):
-            if not HAS_YAML: print("ERROR: PyYAML not installed", file=sys.stderr); sys.exit(1)
-            with open(config_path, encoding="utf-8") as f: cfg = yaml.safe_load(f)
-        elif suffix == '.toml':
-            try: import tomllib
-            except ImportError: import tomli as tomllib
-            with open(config_path, "rb") as f: cfg = tomllib.load(f)
-        else:
-            with open(config_path, encoding="utf-8") as f: cfg = json.load(f)
-
+        cfg = load_config(config_path)
     except Exception as exc:
         _die(f'无法读取配置 {config_path}：{exc}')
     _validate_config(cfg)

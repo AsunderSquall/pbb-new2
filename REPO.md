@@ -34,7 +34,7 @@
 ├── docs/                        AUTOTUNE.md、PACKAGING.md
 ├── assets/                      icon.ico / icon.png / icon_taskbar.png
 ├── fonts/                       SarasaMonoSC-Regular.ttf
-├── config/                      测号配置：config_football.yaml、config.example.*
+├── config/                      测号配置、测速用 config_sby.toml 和 config.example.toml
 ├── settings/                    应用设置：build_config.fresh.json（模板）、ui_settings.json（提交）
 ├── out/                         测号输出（结果/blue.txt/检查点，已忽略）
 ├── VERSION                      发布版本号（打包时拼进归档名）
@@ -95,7 +95,7 @@ KeyError 的关键推论：**`pbb/paths.py` 里没有一处 `os.path.dirname(__f
 
 | 用途 | 命令 | 等价写法 |
 |---|---|---|
-| 命令行测号 | `python main.py -c config/config_football.yaml` | `python -m pbb.main` |
+| 命令行测号 | `python main.py -c config/config_football.toml` | `python -m pbb.main` |
 | 图形监控器 | `python ui.py` | `python -m pbb.ui` |
 | 重建二进制 | `python tools/rebuild_local.py` | — |
 | 自动测速 | `tune_full.bat` / `tune_quick.bat` | `python tools/tune.py`（见下） |
@@ -303,11 +303,11 @@ windowed 构建（`console=False`）的 bootloader 会丢弃 stdout/stderr，崩
 | `main.py`、`ui.py` | **提交** | 根目录薄启动器 |
 | `docs/`、`README.md`、`先读我.md`、`REPO.md` | **提交** | 文档 |
 | `assets/`、`fonts/` | **提交** | 图标与字体（`tools/PBBMonitor.spec` 收集） |
-| `config/config_football.yaml`、`config.example.*` | **提交** | 生产门控、示例 |
+| `config/config_football.toml`、`config/config_sby.toml`、`config.example.toml` | **提交** | 生产门控、默认测速配置、示例 |
 | `settings/build_config.fresh.json` | **提交** | 未测试的构建选项模板（对应 `build_settings.fresh()`） |
 | `settings/ui_settings.json` | **提交** | 启动默认配置 + 新配置的默认评分阈值，随包发布 |
 | `VERSION` | **提交** | 发布版本号；归档名以 `-<版本号>` 结尾 |
-| `config/config.yaml`、`settings/build_config.json`、`config/sby.toml` | **忽略** | 生成物 / 本机状态 / 个人配置 |
+| `config/config.toml`、`settings/build_config.json`、`config/sby.toml` | **忽略** | 生成物 / 本机状态 / 个人配置 |
 | `build/**`（含 `build/autotune/**`） | **忽略** | `pbb/paths.py` 的 `BUILD_DIR` |
 | `PBBMonitor/**`、`runtime/**` | **忽略** | 只在发布时由打包脚本生成 |
 | `release/`、`dist_releases/`、`release_build/`、`release_stage/` | **忽略** | 打包中间产物与 zip |
@@ -329,7 +329,7 @@ windowed 构建（`console=False`）的 bootloader 会丢弃 stdout/stderr，崩
   与归档原始副本一致，不同数 0。
 - **路径解析**：`paths.describe()` 逐项核对，与预期目录一致。
 - **导入无副作用**：`import pbb.ui` 不会启动 GUI（有 `if __name__ == "__main__"` 保护）。
-- **真实测号**：`python main.py -c config/config_football.yaml --threads 2 --range-end 1000000 --seed 123`
+- **真实测号**：`python main.py -c config/config_football.toml --threads 2 --range-end 1000000 --seed 123`
   → `Done in 0.3s`、`Speed: 0.3464T/d`，exit 0（先真实编译出 `pbb_core` 与引擎）。
 
 ### 7.2 单元测试（两种环境都通过）
@@ -413,7 +413,7 @@ git tag v<version>
 发布流程（Windows x64 + Python 3.12，需要两个 PDF 齐备）：
 
 ```powershell
-python -m pip install pyinstaller pybind11 PyYAML
+python -m pip install pyinstaller pybind11
 python tools/package_release.py     # -> release/PBB-windows-x64-pure-<版本>.zip
 python tools/package_offline.py     # -> release/PBB-windows-x64-environment-<版本>.zip
                                     #    与 release/pbb-<版本>.zip（pure + environment 合并包）

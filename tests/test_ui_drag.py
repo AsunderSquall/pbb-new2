@@ -204,7 +204,7 @@ class BlankConfigTests(unittest.TestCase):
         from pathlib import Path
         cfg = ui.blank_config()
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "blank.yaml"
+            path = Path(directory) / "blank.toml"
             ui.save_config(path, cfg)
             back = ui.load_config(str(path))
         self.assertEqual(back["team_name"], cfg["team_name"])
@@ -364,10 +364,10 @@ class AdvanceStartTests(unittest.TestCase):
         import copy as _copy
         import tempfile
         from pathlib import Path
-        cfg = ui.load_config("config_football.yaml")
+        cfg = ui.load_config("config_football.toml")
         cfg["enumeration"]["ranges"] = [{"start": 1000, "end": -1}]
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "t.yaml"
+            target = Path(directory) / "t.toml"
             ui.save_config(target, cfg)
             origin = _copy.deepcopy(cfg)
             owner = SimpleNamespace(
@@ -386,10 +386,10 @@ class AdvanceStartTests(unittest.TestCase):
         import copy as _copy
         import tempfile
         from pathlib import Path
-        cfg = ui.load_config("config_football.yaml")
+        cfg = ui.load_config("config_football.toml")
         cfg["enumeration"]["ranges"] = [{"start": 1000, "end": -1}]
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "t.yaml"
+            target = Path(directory) / "t.toml"
             ui.save_config(target, cfg)
             origin = _copy.deepcopy(cfg)
             owner = SimpleNamespace(
@@ -417,14 +417,14 @@ class SearchConfigFilterTests(unittest.TestCase):
 
     def test_real_config_is_a_search_config(self):
         for name in ("config.example.json", "config.example.toml",
-                     "config.example.yaml", "config_football.yaml"):
+                     "config_sby.toml", "config_football.toml"):
             cfg = ui.load_config(name)
             self.assertTrue(ui.ConfigSelector.is_search_config(cfg),
                             f"{name} 应被识别为测号配置")
 
     # 缺任一必备 section 的都不算；非 dict 也不能抛异常
     def test_missing_sections_and_bad_input(self):
-        full = ui.load_config("config_football.yaml")
+        full = ui.load_config("config_football.toml")
         for key in ui.ConfigSelector._CONFIG_SECTIONS:
             partial = {k: v for k, v in full.items() if k != key}
             self.assertFalse(ui.ConfigSelector.is_search_config(partial),

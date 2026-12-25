@@ -26,7 +26,7 @@ from pathlib import Path
 from datetime import datetime
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import autostart, build_settings, config_file, engine as engine_runner, paths
+from . import autostart, build_settings, config_file, engine as engine_runner, paths, sequential
 from ._build import _compile_engine, _binary_is_current, ensure_core
 from .main import _build_task_config, _config_warnings, _resolve_result_file, _validate_config
 from .threading_config import available_threads, resolve_threads
@@ -58,6 +58,10 @@ ENUMERATION_MODES = {
     "随机区间": 2,
     "随机逐位": 3,
     "随机区间并配对前后缀": 4,
+}
+PREFIX_ORDERS = {
+    "打乱前缀": "random",
+    "按顺序逐前缀": "sequential",
 }
 SCORE_MODES = {"全部评分后判断": "all", "任一达标即停止后续评分": "any"}
 COLLECT_MODES = {"不收集特殊号": 0, "收集预设阈值特殊号": 1}
@@ -110,7 +114,7 @@ def blank_config() -> dict:
     _validate_config 并打开编辑器**，让用户从空白开始填。
 
     **评分阈值来自界面设置**：settings/ui_settings.json 的 ``collection`` 段就是
-    "新配置的默认阈值"，初始值等于 config_football.yaml 的 collection。用户想改默认
+    "新配置的默认阈值"，初始值等于 config_football.toml 的 collection。用户想改默认
     阈值就改这个文件；缺这段时退回 CONFIG_MAP 的默认值。
 
     关键取舍：
@@ -171,7 +175,7 @@ def _normalize_score_list(raw) -> list[str]:
 
 
 def load_config(path: str) -> dict:
-    """按扩展名读取 YAML / JSON / TOML 配置。
+    """默认读取 TOML，已有配置按扩展名读取。
 
     相对路径一律相对 CONFIG_DIR（由 build_settings.config_root 推出，见文件头），
     因此 UI 里选择的文件名可以只是一个裸文件名。实现在 ``pbb/config_file.py``，
@@ -181,7 +185,7 @@ def load_config(path: str) -> dict:
 
 
 def save_config(path, cfg):
-    """保存配置到指定文件，保留该文件原有的格式（YAML / JSON / TOML）。
+    """保存配置到指定文件，保留已有文件的格式。
 
     实现在 ``pbb/config_file.py``：TOML 用最小序列化器 + 自校验，三种格式都走
     「写 .tmp 再原子替换」，测号中途写 start 时同样安全。
@@ -229,31 +233,9 @@ def save_ui_settings(values: dict) -> None:
 
 
 def default_config_path() -> str:
-    """启动时加载哪个配置：ui_settings.json 的 default_config 优先。
-
-    优先级：设置里的默认配置（存在才算）→ config.yaml → config_football.yaml →
-    config/ 下第一个可用的测号配置。设置里存**文件名**而不是绝对路径，配置目录随包
-    搬家后仍然有效；也允许写相对 config/ 的子路径。
-    """
-    wanted = str(load_ui_settings().get("default_config") or "").strip()
-    if wanted:
-        candidate = wanted if os.path.isabs(wanted) else os.path.join(CONFIG_DIR, wanted)
-        if os.path.isfile(candidate) and ConfigSelector.is_search_config(load_config(candidate)):
-            return candidate
-    for name in ("config.yaml", "config_football.yaml"):
-        candidate = os.path.join(CONFIG_DIR, name)
-        if os.path.isfile(candidate):
-            return candidate
-    try:
-        for name in sorted(os.listdir(CONFIG_DIR)):
-            candidate = os.path.join(CONFIG_DIR, name)
-            if (os.path.isfile(candidate)
-                    and os.path.splitext(name)[1].lower() in (".yaml", ".yml", ".json", ".toml")
-                    and ConfigSelector.is_search_config(load_config(candidate))):
-                return candidate
-    except OSError:
-        pass
-    return os.path.join(CONFIG_DIR, "config.yaml")
+    """与 CLI 共用启动配置，未找到可用文件时为新配置预填 TOML 路径。"""
+    selected = build_settings.find_startup_config(CONFIG_DIR, load_ui_settings().get("default_config"))
+    return str(selected or Path(CONFIG_DIR) / "config.toml")
 
 
 def enable_windows_dpi_awareness() -> None:
@@ -739,7 +721,7 @@ class ConfigSelector(tk.Toplevel):
         ttk.Button(actions, text="选择", command=self._select).pack(side="left")
         ttk.Button(actions, text="编辑", command=self._edit).pack(side="left", padx=(6, 0))
         ttk.Button(actions, text="删除", command=self._delete).pack(side="left", padx=(6, 0))
-        # 启动默认配置：写进 config/ui_settings.json，下次打开 UI 直接加载它。
+        # 启动默认配置：写进 settings/ui_settings.json，下次打开 UI 直接加载它。
         ttk.Button(actions, text="设为启动默认", command=self._set_default).pack(side="left", padx=(18, 0))
         # 用户明确要求这两个也在本窗口内
         ttk.Button(actions, text="编辑新配置", command=self._new_config).pack(side="right")
@@ -772,7 +754,7 @@ class ConfigSelector(tk.Toplevel):
         return all(key in cfg for key in cls._CONFIG_SECTIONS)
 
     def _config_files(self) -> list[str]:
-        """config/ 下所有可读**测号配置**的完整路径（按文件名排序）。
+        """config/ 下所有可读**测号配置**的完整路径（TOML 优先，组内按文件名排序）。
 
         解析失败或结构不像测号配置的一律跳过：前者无法使用，后者不是这个用途的文件。
         不再把它们列进表格 —— 列出来既占位置，又会在「选择」时报错。
@@ -782,7 +764,7 @@ class ConfigSelector(tk.Toplevel):
             path = os.path.join(CONFIG_DIR, name)
             if not os.path.isfile(path):
                 continue
-            if os.path.splitext(name)[1].lower() not in (".yaml", ".yml", ".json", ".toml"):
+            if os.path.splitext(name)[1].lower() not in (".toml", ".json", ".yaml", ".yml"):
                 continue
             try:
                 if not self.is_search_config(load_config(path)):
@@ -790,7 +772,7 @@ class ConfigSelector(tk.Toplevel):
             except Exception:
                 continue
             names.append(path)
-        return sorted(names, key=lambda p: os.path.basename(p).lower())
+        return sorted(names, key=lambda p: (Path(p).suffix.lower() != ".toml", Path(p).name.casefold()))
 
     def _current_path(self) -> str | None:
         """当前在表格里选中的配置文件路径（未选中返回 None）。"""
@@ -925,7 +907,7 @@ class ConfigSelector(tk.Toplevel):
         self.refresh()
 
     def _set_default(self):
-        """把选中配置记成「启动时默认加载」，写入 config/ui_settings.json。
+        """把选中配置记成「启动时默认加载」，写入 settings/ui_settings.json。
 
         存文件名而不是绝对路径：配置目录随发布包搬家后仍然有效（见 default_config_path）。
         """
@@ -975,16 +957,17 @@ class ConfigSelector(tk.Toplevel):
         """从磁盘任意位置导入一个配置文件到 config/。
 
         导入后把编辑器打开在它上面，用户可以立刻改参数；保存即写入 config/。
-        目标文件名默认沿用源文件名，重名时自动加序号，避免静默覆盖已有配置。
+        导入旧格式和无扩展名文件时转为 TOML，重名时自动加序号，避免覆盖已有配置。
         """
         source = filedialog.askopenfilename(
             parent=self, title="选择要导入的配置文件",
-            filetypes=[("配置文件", "*.yaml *.yml *.json *.toml"), ("全部文件", "*.*")])
+            filetypes=[("TOML 配置（推荐）", "*.toml"), ("所有配置", "*.toml *.json *.yaml *.yml"), ("全部文件", "*.*")])
         if not source:
             return
         name = os.path.basename(source)
-        if not os.path.splitext(name)[1]:
-            name += ".yaml"
+        stem, suffix = os.path.splitext(name)
+        if suffix.lower() in ("", ".yaml", ".yml"):
+            name = stem + ".toml"
         try:
             cfg = load_config(source)          # 先校验能读，再决定落盘位置
             _validate_config(cfg)
@@ -998,13 +981,9 @@ class ConfigSelector(tk.Toplevel):
             while os.path.exists(os.path.join(CONFIG_DIR, f"{stem}_{index}{ext}")):
                 index += 1
             target = os.path.join(CONFIG_DIR, f"{stem}_{index}{ext}")
-        try:
-            save_config(target, cfg)           # 统一落成 config/ 内的文件（格式随扩展名）
-        except Exception as exc:
-            messagebox.showerror("无法导入配置", str(exc), parent=self)
-            return
-        self.refresh()
-        self.monitor.status_var.set(f"已导入 {os.path.basename(target)}")
+        # 导入只载入编辑器草稿，不直接写入 config/；用户点击保存时才落盘。
+        self.monitor._pending_editor_cfg = cfg
+        self.monitor.status_var.set(f"已载入 {os.path.basename(target)}（未保存）")
         self._open_editor_with_grab_handoff(target)
 
     def _new_config(self):
@@ -1092,7 +1071,7 @@ class Monitor(tk.Tk):
         self.last_board_refresh = 0.0
         self.stats = {"realtime": "--", "overall": "--", "elapsed": "--", "count": "0", "found": "0", "left": "--"}
         self.stat_vars = {key: tk.StringVar(value=value) for key, value in self.stats.items()}
-        # 启动配置：config/ui_settings.json 的 default_config 优先（见 default_config_path）。
+        # 启动配置：settings/ui_settings.json 的 default_config 优先（见 default_config_path）。
         default_config = default_config_path()
         # config_var 保存**完整路径**（内部使用）；config_name_var 是界面上那一格，
         # 只显示文件名。两者通过 _config_path() 保持一致。
@@ -1518,7 +1497,7 @@ class Monitor(tk.Tk):
         parent = self.editor if self.editor and self.editor.winfo_exists() else self
         path = filedialog.askopenfilename(
             parent=parent, initialdir=CONFIG_DIR,
-            filetypes=[("配置文件", "*.yaml *.yml *.json *.toml")],
+            filetypes=[("TOML 配置（推荐）", "*.toml"), ("所有配置", "*.toml *.json *.yaml *.yml")],
         )
         if not path:
             return
@@ -1571,7 +1550,7 @@ class Monitor(tk.Tk):
 
     @staticmethod
     def _prefix_ranges_for_editor(enumeration: dict, prefix_count: int) -> list[tuple[int, int]]:
-        """Expand compact YAML prefix_ranges into one range per visible prefix row."""
+        """Expand compact prefix_ranges into one range per visible prefix row."""
         fallback = enumeration.get("ranges", [{}])[0]
         default = (fallback.get("start", 0), fallback.get("end", -1))
         ranges = [default] * prefix_count
@@ -2096,22 +2075,32 @@ class Monitor(tk.Tk):
             row["end"].set(end)
 
     def _refresh_prefix_range_state(self, _event=None):
-        """按枚举模式启用/禁用区间输入框。
+        """按枚举模式与前缀顺序启用/禁用单前缀区间输入框。
 
-        顺序模式下**全局区间是总控制器**（已测数量 + 预计总量），必须可编辑；前缀区间
-        只是布局，也允许编辑（但程序自己不会改它们）。随机模式用不到前缀区间，禁掉。
+        顺序枚举（mode=1）固定按前缀顺序遍历；随机模式（2/3/4）可切换「打乱前缀」
+        或「按顺序逐前缀」。按前缀顺序遍历时**全局区间是总控制器**，且允许编辑单前缀
+        区间（程序不会改写它）；打乱前缀时禁掉单前缀区间。
         """
-        is_sequential = self.editor_choice_maps["enumeration.mode"][self.editor_vars["enumeration.mode"].get()] == 1
-        # 全局区间在任何模式下都生效（顺序模式下更是唯一的总控制器），永远可编辑。
+        mode = self.editor_choice_maps["enumeration.mode"][self.editor_vars["enumeration.mode"].get()]
+        if mode == 1:
+            seq_label = next(label for label, code in PREFIX_ORDERS.items() if code == "sequential")
+            self.editor_vars["enumeration.prefix_order"].set(seq_label)
+            is_prefix_sequential = True
+        else:
+            order = self.editor_choice_maps["enumeration.prefix_order"][self.editor_vars["enumeration.prefix_order"].get()]
+            is_prefix_sequential = order == "sequential"
+        for widget in self.prefix_order_widgets:
+            widget.state(["disabled"] if mode == 1 else ["!disabled"])
+        # 全局区间在任何模式下都生效（按前缀顺序遍历时更是唯一的总控制器），永远可编辑。
         for widget in self.global_range_widgets:
             widget.state(["!disabled"])
         for widget in self.prefix_batch_widgets:
-            widget.state(["!disabled"] if is_sequential else ["disabled"])
+            widget.state(["!disabled"] if is_prefix_sequential else ["disabled"])
         for row in self.prefix_rows + self.pair_rows:
             for widget in row["range_widgets"]:
-                widget.state(["!disabled"] if is_sequential else ["disabled"])
+                widget.state(["!disabled"] if is_prefix_sequential else ["disabled"])
         self.global_range_section.configure(
-            text="全局区间（顺序模式：总控制器）" if is_sequential else "全局区间")
+            text="全局区间（总控制器）" if is_prefix_sequential else "全局区间")
 
     def _open_editor(self, draft_path=None):
         """打开配置编辑器窗口（同一个实例只开一个，重复点击只是置顶）。
@@ -2163,9 +2152,7 @@ class Monitor(tk.Tk):
         ttk.Label(top, text="配置编辑", font=(UI_FONT, 18, "bold")).pack(side="left")
         actions = ttk.Frame(top)
         actions.pack(side="right")
-        # 文件名输入框 + 单个「保存」。原先的「导入 / 保存到当前文件 / 保存到 config.yaml /
-        # 保存并启动」四个按钮已收敛：导入与编辑新配置都从配置选择器发起，
-        # 保存目标由这个输入框决定（也是"另存为"的方式）。
+        # 导入与新建从配置选择器发起，保存目标由文件名输入框决定。
         self.editor_name_var = tk.StringVar(value=os.path.basename(draft_path or self.config_var.get()))
         ttk.Label(actions, text="文件名").pack(side="left", padx=(0, 6))
         ttk.Entry(actions, textvariable=self.editor_name_var, width=24).pack(side="left")
@@ -2257,6 +2244,7 @@ class Monitor(tk.Tk):
         for row, label, key, value in basic_fields:
             field(basic, row, label, key, value)
         mode_box = choice(basic, 2, "枚举模式", "enumeration.mode", self._cfg_value(cfg, "enumeration.mode", 2), ENUMERATION_MODES)
+        prefix_order_box = choice(basic, 4, "前缀顺序", "enumeration.prefix_order", sequential.prefix_order(cfg), PREFIX_ORDERS)
         self.charset_byte_entry = field(basic, 5, "单字符字节数", "character_set.single_char_length",
                                         cs.get("single_char_length", 1), sanitize=False)
         self.charset_byte_entry.configure(
@@ -2326,6 +2314,13 @@ class Monitor(tk.Tk):
             values=tuple(ENUMERATION_MODES), state="readonly", width=20,
         )
         affix_mode_box.pack(side="left")
+        ttk.Label(affix_toolbar, text="前缀顺序").pack(side="left", padx=(18, 8))
+        affix_prefix_order_box = ttk.Combobox(
+            affix_toolbar, textvariable=self.editor_vars["enumeration.prefix_order"],
+            values=tuple(PREFIX_ORDERS), state="readonly", width=14,
+        )
+        affix_prefix_order_box.pack(side="left")
+        self.prefix_order_widgets = (prefix_order_box, affix_prefix_order_box)
         ttk.Label(affix_toolbar, text="编辑视图").pack(side="left", padx=(18, 8))
         view_box = ttk.Combobox(affix_toolbar, textvariable=self.affix_view_var,
                                values=("分开编辑", "一一对应编辑"), state="readonly", width=18)
@@ -2417,6 +2412,8 @@ class Monitor(tk.Tk):
         pair_headers.columnconfigure(3, weight=1)
         mode_box.bind("<<ComboboxSelected>>", self._refresh_prefix_range_state)
         affix_mode_box.bind("<<ComboboxSelected>>", self._refresh_prefix_range_state)
+        prefix_order_box.bind("<<ComboboxSelected>>", self._refresh_prefix_range_state)
+        affix_prefix_order_box.bind("<<ComboboxSelected>>", self._refresh_prefix_range_state)
         self._refresh_prefix_range_state()
         if cfg["enumeration"].get("mode") == 4:
             self.affix_view_var.set("一一对应编辑")
@@ -2593,14 +2590,19 @@ class Monitor(tk.Tk):
             self._set_cfg_value(cfg, key, integer(key))
         mode = self.editor_choice_maps["enumeration.mode"][self.editor_vars["enumeration.mode"].get()]
         self._set_cfg_value(cfg, "enumeration.mode", mode)
+        prefix_order = "sequential" if mode == 1 else self.editor_choice_maps["enumeration.prefix_order"][self.editor_vars["enumeration.prefix_order"].get()]
         cfg["enumeration"]["ranges"] = [{"start": integer("range.start"), "end": integer("range.end")}]
         prefixes, suffixes = self._affix_editor_data()
         # 兜底：即使有路径绕过控件的写入清洗（旧配置、代码赋值），落盘前也不留看不见的
         # 控制字符 —— 它们是引擎参数协议与结果文件的分隔符（见 main._check_name_text）。
         cfg["prefixes"] = [{"name": single_line_text(name)} for name, _, _ in prefixes]
-        cfg["suffixes"] = [{"name": single_line_text(name)} for name in suffixes]
+        cfg["suffixes"] = [{"name": single_line_text(name)} for name in suffixes] or [{"name": "+"}]
         if mode == 1:
-            # 顺序模式：全局区间（上面 ranges 那两格）是总控制器，前缀区间只是布局。
+            cfg["enumeration"].pop("prefix_order", None)
+        else:
+            cfg["enumeration"]["prefix_order"] = prefix_order
+        if prefix_order == "sequential":
+            # 按前缀顺序遍历：全局区间（上面 ranges 那两格）是总控制器，前缀区间只是布局。
             # 用户填什么就存什么，程序不替用户改写 start/end，也不因为"都填一样"就
             # 偷偷收进全局区间（见 pbb/sequential.py 的约定）。
             cfg["enumeration"]["prefix_ranges"] = [
@@ -2977,9 +2979,6 @@ class Monitor(tk.Tk):
         # processed==0 直接退出；其它模式没有检查点，0 处理量意味着没东西可推进。
         if not origin or not path or (processed <= 0 and 'format' not in origin):
             return
-        enumeration = origin['enumeration']
-        if enumeration.get('mode') != 1 and enumeration.get('prefix_ranges'):
-            return
         try:
             cfg = copy.deepcopy(origin)
             expected = getattr(self, '_run_last_saved_config', None)
@@ -3004,6 +3003,12 @@ class Monitor(tk.Tk):
             if advanced is None:
                 advanced = self._run_effective_start + processed
             end = ranges[0].get("end", -1)
+            if sequential.is_prefix_sequential(disk_cfg):
+                try:
+                    _, bound = sequential.global_bounds(disk_cfg)
+                    end = bound
+                except Exception:
+                    pass
             if end not in (-1, None):
                 advanced = min(advanced, int(end))
             if advanced <= ranges[0].get("start", 0):

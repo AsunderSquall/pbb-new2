@@ -111,7 +111,7 @@ if [ -f .venv/bin/python3 ] && .venv/bin/python3 -m pip --version >/dev/null 2>&
 else
     rm -rf .venv
     echo "[run] venv unavailable, using system python3"
-    if _confirm "Install pyyaml,pybind11 to system Python?"; then
+    if _confirm "Install Python build and TOML dependencies to system Python?"; then
         _python="python3"
         _pip="python3 -m pip install --quiet --break-system-packages"
     else
@@ -131,13 +131,9 @@ if ! python3 -m pip --version >/dev/null 2>&1; then
 fi
 
 # 安装依赖
-$_pip pyyaml setuptools pybind11 2>/dev/null || {
+$_pip setuptools pybind11 "tomli; python_version < '3.11'" 2>/dev/null || {
     echo "WARNING: pip install 失败, 请检查网络" >&2
 }
-_py_minor=$(python3 -c "import sys; print(sys.version_info.minor)")
-if [ "$_py_minor" -lt 11 ]; then
-    $_pip tomli 2>/dev/null || true
-fi
 
 # ── 启动 ──
 exec $_python main.py "$@"

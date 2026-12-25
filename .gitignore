@@ -127,12 +127,11 @@ README.pdf
 # 策略：忽略全树所有 YAML / JSON / TOML，再逐条放行开发与打包真正需要的文件。
 #
 # 故意忽略：
-#   config/config.yaml        由 tools/package_release.distribution_configs()
-#                             从 config_football.yaml 生成（README.md:127）
+#   config/config.toml        发布时由 tools/package_release.distribution_configs()
+#                             从 config_football.toml 生成
 #   settings/build_config.json 本机测速结果（应用设置，和测号配置分开放）；
 #                             模板是 settings/build_config.fresh.json，
 #                             打包时始终替换成 build_settings.fresh()
-#   settings/ui_settings.json  界面偏好（启动默认配置等），本机自己的，不进仓库
 #   config/sby.toml           个人车队/前缀配置，不在 CONFIG_NAMES 里，打包不读
 # -----------------------------------------------------------------------------
 *.yaml
@@ -144,16 +143,21 @@ README.pdf
 *.conf
 
 # 放行：随包发布的配置示例
-!config/config.example.yaml
 !config/config.example.json
 !config/config.example.toml
-!config/config_flex.example.yaml
-!config/config_words_sequential.yaml
+!pbb_linux/config/config.example.toml
+!pbb_linux/config/config.example.json
+!config/config_flex.example.toml
+!config/config_words_sequential.toml
+# 自动测速的固定样例。个人 sby.toml 和进度仍不提交。
+!config/config_sby.toml
+!pbb_linux/config/config_sby.toml
 
 # 放行：生产门控配置
-#   pbb/ui.py 在没有 config.yaml 时回退到 config/config_football.yaml，
-#   而发布的 config.yaml 也由它生成。缺了它 UI 选不到默认配置、打包直接失败。
-!config/config_football.yaml
+!config/config_football.toml
+!pbb_linux/config/config_football.toml
+!pbb_linux/config/config.toml
+!pbb_linux/config/config86_bc.toml
 
 # 放行：未测试的构建选项模板（对应 build_settings.fresh()）
 !settings/build_config.fresh.json

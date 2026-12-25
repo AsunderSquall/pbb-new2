@@ -1,5 +1,6 @@
 import json
 import os
+from io import StringIO
 from pathlib import Path
 import sys
 import tempfile
@@ -20,6 +21,42 @@ from pbb import paths as _paths
 _paths.ensure_build_dir()
 
 class AutoTuneTests(unittest.TestCase):
+    def test_quick_and_full_use_sby_unless_config_is_explicit(self):
+        # 发布包里始终有 config.toml。它和用户自己的 sby.toml 都不应抢占测速样例。
+        with tempfile.TemporaryDirectory(dir=_paths.BUILD_DIR) as temp:
+            outer = Path(temp)
+            source = outer / 'source'
+            (source / 'pbb').mkdir(parents=True)
+            configs = outer / 'config'
+            configs.mkdir()
+            for name in ('config_sby.toml', 'config.toml', 'config_football.toml', 'sby.toml'):
+                (configs / name).touch()
+            for mode in ('quick', 'full'):
+                for override in (None, 'sby.toml'):
+                    argv = ['tune.py', '--mode', mode, '--speed', '7.2', '--minutes', '20']
+                    if override:
+                        argv.extend(['--config', override])
+                    with self.subTest(mode=mode, override=override), patch.object(tune, 'ROOT', source), \
+                         patch.object(sys, 'argv', argv), patch.object(tune, 'Tuner') as tuner, \
+                         patch('sys.stdout', new_callable=StringIO) as output:
+                        tune.main()
+                        expected = str((configs / (override or 'config_sby.toml')).resolve())
+                        self.assertEqual(tuner.call_args.args[0].config, expected)
+                        self.assertIn(expected, output.getvalue())
+
+    def test_random_workload_is_not_divided_by_affix_count(self):
+        tuner = tune.Tuner.__new__(tune.Tuner)
+        tuner.planned_seconds = 2
+        for mode in (2, 3, 4):
+            with self.subTest(mode=mode):
+                tuner.task = dict(mode=mode, prefixes=['p'] * 45, suffixes=['s'] * 3, range_L=17)
+                tuner._plan_performance(7.2)
+                self.assertEqual(tuner.count, 150_000_000)
+                self.assertEqual(tuner.performance['range_R'], 150_000_017)
+                tuner._plan_performance(4.8)
+                self.assertEqual(tuner.performance['range_R'], 100_000_017)
+                self.assertEqual(tuner.performance['range_L'], 17)
+
     def test_synthetic_checks_discard_user_prefix_ranges_and_keep_threads(self):
         tuner = tune.Tuner.__new__(tune.Tuner)
         tuner.args = SimpleNamespace(mode='full')

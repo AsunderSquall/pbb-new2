@@ -1,5 +1,5 @@
 {
-  "default_config": "config_football.yaml",
+  "default_config": "config_football.toml",
   "collection": {
     "min_qp": 5400,
     "min_qd": 6200,

@@ -31,7 +31,7 @@ class ThreadDefaultsTests(unittest.TestCase):
 
     def test_shipped_configs_use_auto_and_manual_override_survives(self):
         root=Path(build_settings.config_root(Path(__file__).resolve().parent.parent))
-        for name in ('config_football.yaml','config_flex.example.yaml','config.example.yaml','config.example.json','config.example.toml'):
+        for name in ('config_football.toml','config_flex.example.toml','config_sby.toml','config.example.json','config.example.toml'):
             cfg=ui.load_config(str(root/name))
             self.assertEqual(_build_task_config(cfg)['n_threads'],-1)
             cfg['threads']['worker_threads']=7

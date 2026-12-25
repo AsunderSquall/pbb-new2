@@ -36,7 +36,7 @@ def _custom_bytes(values):
     if isinstance(values, str):
         return values.encode("utf-8")
     if not isinstance(values, list) or any(type(x) is not int or not 0 <= x <= 255 for x in values):
-        raise ValueError('custom_values 必须为字符串或由 0~255 整数组成的字节列表')
+        raise ValueError('自定义字符必须为字符串或由 0~255 整数组成的字节列表')
     return bytes(values)
 
 

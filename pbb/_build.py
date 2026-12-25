@@ -190,14 +190,10 @@ def check_python():
 
 
 def check_deps():
-    # pybind11 是编译 pbb_core 的硬依赖, 缺失必须提前失败; PyYAML 只影响配置文件
-    # 支持, 缺失可接受。这里只做检查不做安装 —— 安装交给 run.sh/run.bat, 保持本模块
-    # 无副作用(它也会被打包脚本 import)。
+    # pybind11 是编译 pbb_core 的硬依赖。这里只检查，安装交给 run.sh/run.bat。
     missing = []
     try: import pybind11
     except ImportError: missing.append("pybind11")
-    try: import yaml
-    except ImportError: pass  # optional
     if missing:
         print(f"ERROR: Missing Python packages: {', '.join(missing)}", file=sys.stderr)
         print("  Use run.sh or run.bat to auto-install", file=sys.stderr)

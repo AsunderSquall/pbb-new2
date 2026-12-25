@@ -136,8 +136,6 @@ def check_deps():
     missing = []
     try: import pybind11
     except ImportError: missing.append("pybind11")
-    try: import yaml
-    except ImportError: pass  # optional
     if missing:
         print(f"ERROR: Missing Python packages: {', '.join(missing)}", file=sys.stderr)
         print("  Use run.sh or run.bat to auto-install", file=sys.stderr)

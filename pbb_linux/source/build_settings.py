@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+DEFAULT_TUNE_CONFIG = 'config_sby.toml'
+
 DEFAULTS = dict(lto=True, ksa=True, attr=True, copy=True, unroll=True,
                 avx2=False, filter=0, prefer256=False)
 

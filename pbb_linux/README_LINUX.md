@@ -19,7 +19,7 @@ chmod +x setup_env.sh
 1. 检查 `runtime/miniconda/bin/python`；不存在时优先使用项目根目录的
    `Miniconda3-latest-Linux-x86_64.sh`，否则使用系统 Python 3.10+ 创建 venv。
 2. 检查 `g++`，并给出 Debian/Ubuntu、Fedora/RHEL、Arch 的安装命令。
-3. 安装 `pybind11` 和 `PyYAML`。
+3. 安装 `pybind11`。Python 3.10 还会安装 `tomli` 以读取 TOML。
 4. 编译 CLI 引擎和 `pbb_core` Python 模块。
 
 只配置 Python 依赖而暂不编译：
@@ -45,10 +45,10 @@ rm -f source/build/pbb_core*.so source/build/pbb_core*.so.build.json
 
 ## 已完成的环境和构建
 
-- `runtime/miniconda/`：独立 Python 3.14 环境，已安装 `pybind11`、`PyYAML`。
+- `runtime/miniconda/`：独立 Python 3.14 环境，已安装 `pybind11`，使用标准库读取 TOML。
 - `source/build/pbb_core.cpython-314-x86_64-linux-gnu.so`：Python 字符集模块。
 - `source/build/pbb_engine`：CLI 引擎。
-- `config/`：从 Windows 版复制的配置文件。
+- `config/`：推荐使用 TOML。CLI 默认读取 `config.toml`，快速和完整测速默认读取 `config_sby.toml`。
 
 ## 使用
 
@@ -58,6 +58,6 @@ rm -f source/build/pbb_core*.so source/build/pbb_core*.so.build.json
 ./tune_quick.sh --speed 6.1 --minutes 20
 ```
 
-`rebuild.sh` 只重建 CLI 引擎和 Python 模块。CLI 默认使用 `config/config.yaml`，
+`rebuild.sh` 只重建 CLI 引擎和 Python 模块。CLI 默认使用 `config/config.toml`，
 输出写入 `source/out/` 或配置指定目录。不要运行或依赖任何 UI/监控器入口；它们
 在 PBB_Linux 中不可用。

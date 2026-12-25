@@ -1,7 +1,7 @@
 """PBB host-local paired autotuning with persistent build choices.
 
-python autotune.py --mode quick --config config_football.yaml --speed 6.1 --minutes 10
-python autotune.py --install-from build/autotune/<run>
+python tools/tune.py --mode quick --speed 6.1 --minutes 10
+python tools/tune.py --install-from build/autotune/<run>
 """
 import argparse
 import hashlib
@@ -70,8 +70,8 @@ def flags_for(base, switches, ui):
 def candidate_count(speed_tday, seconds, multiplier=1):
     """由「输入速度(T/day) + 单任务秒数」估算一个任务的枚举范围长度。
 
-    公式见 AUTOTUNE.md：范围长度 = T/day × 0.9 × 10^12 ÷ 86400 × 秒数 ÷ 前后缀组合数
-    （调用方已把 0.9 折进 speed_tday、把组合数折进 multiplier）。
+    调用方已把 0.9 折进 speed_tday。multiplier 表示整个区间的执行次数，
+    随机模式只执行一次，与前后缀数量无关。
     结果向下取整到一百万的整数倍、最少一百万 —— 引擎以一百万为 chunk，
     不足一个 chunk 的尾批仍按整块处理，取整可以避免把尾批开销当成真实吞吐。
     """
@@ -118,8 +118,9 @@ class Tuner:
         os.environ['PBB_BUILD_MODE'] = 'native'
         config = load_config(args.config)
         _validate_config(config)
-        if config['enumeration']['mode'] == 1 or config['enumeration'].get('prefix_ranges'):
-            raise ValueError('自动测速需要随机模式且不带逐前缀区间，请选择模式 2、3 或 4 的配置')
+        from . import sequential
+        if config['enumeration']['mode'] == 1 or sequential.is_prefix_sequential(config):
+            raise ValueError('自动测速需要打乱前缀的随机模式且不带逐前缀区间，请选择模式 2、3 或 4（prefix_order=random）的配置')
         self.started = time.monotonic()
         self.test_budget = args.minutes*60
         self.test_used = self.compile_seconds = 0.
@@ -450,15 +451,22 @@ class Tuner:
             print(label, i+1, f'{change:+.3%}', flush=True)
         return pairs
 
+    def _plan_performance(self, speed_tday):
+        """按随机模式的总吞吐量设置测速区间，初始规划和后续调速使用同一规则。"""
+        start = self.task['range_L']
+        if isinstance(start, list):
+            raise ValueError('Per-prefix ranges are not yet supported by autotune')
+        start = max(0, int(start))
+        # 模式 2/3/4 每个分块只抽取一对前后缀，同一区间只处理一次。
+        self.count = candidate_count(speed_tday * .9, self.planned_seconds)
+        if start + self.count >= 2**64:
+            raise ValueError('测速范围超过 2^64-1，请减小测试时长或更换起点较小的配置')
+        self.performance = dict(self.task, range_L=start, range_R=start + self.count, seed=SEEDS[0])
+
     def main(self):
         switches = self.initial.copy()
         self.reference = current = self.compile(switches)
         self.verify(current)
-        start = self.task['range_L']
-        if isinstance(start,list):
-            raise ValueError('Per-prefix ranges are not yet supported by autotune')
-        start = max(0,int(start))
-        multiplier = len(self.task['prefixes'])*len(self.task['suffixes'])
         capabilities=dict(avx512=all(self.build._cpu_supports(self.compiler,f) for f in ('avx512f','avx512bw')),
                           vbmi2=bool(self.build._cpu_supports(self.compiler,'avx512vbmi2')),
                           vl=bool(self.build._cpu_supports(self.compiler,'avx512vl')))
@@ -473,15 +481,12 @@ class Tuner:
         final_rounds=4 if self.args.mode=='quick' else 6
         units=trials_per_pass*passes_count*(2*rounds+1)+(2*final_rounds+1)
         self.planned_seconds=max(.05,self.left()*.80/max(1,units))
-        self.count=candidate_count(self.args.speed*.9,self.planned_seconds,multiplier)
-        if start+self.count >= 2**64:
-            raise ValueError('测速范围超过 2^64-1，请减小测试时长或更换起点较小的配置')
-        self.performance=dict(self.task,range_L=start,range_R=start+self.count,seed=SEEDS[0])
+        self._plan_performance(self.args.speed)
         save(self.run/'test_plan.json',dict(speed_tday=self.args.speed,test_minutes=self.args.minutes,
             planning_speed_tday=self.args.speed*.9,speed_factor=.9,time_limit='soft',
             planned_trials=trials_per_pass*passes_count,measurement_units=units,
             seconds_per_task=self.planned_seconds,candidates_per_range=self.count,rounding_unit=1000000,
-            formula='T/day * 0.9 * 1e12 / 86400 * seconds_per_task / affix_combinations'))
+            formula='T/day * 0.9 * 1e12 / 86400 * seconds_per_task'))
         save(self.run/'build_config.progress.json',dict(build_settings.fresh(),status='testing',options=switches))
         # Each pass visits O(n) neighbors; full mode revisits in reverse order.
         passes = [keys] if self.args.mode == 'quick' else [keys,list(reversed(keys))]
@@ -501,8 +506,7 @@ class Tuner:
                     if accepted:
                         switches,current = proposed,candidate
                         speed=statistics.median(self.last_rates[current])
-                        self.count=candidate_count(speed*.9*86400/1e12,self.planned_seconds,multiplier)
-                        self.performance['range_R']=start+self.count
+                        self._plan_performance(speed * 86400 / 1e12)
                     save(self.run/'build_config.progress.json',dict(build_settings.fresh(),status='testing',
                         options=dict(switches),completed_trials=len(self.trials)))
                     self.flush()
@@ -560,6 +564,7 @@ class Tuner:
 
     def report(self,result):
         lines=['# PBB 自动测评结果','',f'状态：{result["status"]}；目标：{self.args.target}；线程保持 {result["threads"]}（本机可用逻辑CPU {result["threads_available"]}）。',
+               '', f'测速配置 `{result["config"]}`', '',
                f'测试耗时 {result["test_seconds"]:.1f}s；测试预算 {self.args.minutes*60}s；编译 {result["compile_seconds"]:.1f}s（不计入预算）；总耗时 {result["elapsed"]:.1f}s。','',
                '逐项测试的原始速度、完整输出排序哈希、汇总、UI协议和运行参数见 measurements.json / runs/。',
                '邻居试验均先编译和正确性检查，再预热、正反交错配对；只保留达到重复确认条件的收益。','']
@@ -573,12 +578,12 @@ class Tuner:
                   '正确性包含多编码、枚举、前后缀、队伍、全部评分族、非空数值输出、收集及复制边界。潜力使用原阈值，未强制验证每种潜力命中；未追踪所有其他中间状态。',
                   '精简版验证 mode1/2；完整版验证 mode1/2/3/4。仅在所选配置和目标上判断性能，另一目标只验证正确性。',
                   '未调线程数，未修改评分、门控或候选生成。低阈值只用于正确性；性能保留配置的评分、潜力、收集及结果输出设置，关闭终端进度日志。',
-                  '同分Top保持原到达顺序规则；零分同分名允许变化。正分同分组换名字时，正确性对拍要求结果文件证明其同分，查不到证据即失败；性能轮次按配置的 output_xp 运行，结果文件通常没有分数列，此时无证据按并列处理，有证据且分数不同仍失败。',
+                  '同分Top保持原到达顺序规则；零分同分名允许变化。正分同分组换名字时，正确性对拍要求结果文件证明其同分，查不到证据即失败；性能轮次按配置的 output_xp 运行，无证据按并列处理，有证据且分数不同仍失败。',
                   '这是 O(n) 局部搜索，不声称穷举最优。时长为软目标，超时继续；错误/中断会留下 incomplete.json。',
                   '默认只保存构建选择，测试后仍须 Rebuild，否则实际引擎尚未应用该选择；--apply 是直接安装的例外。',
                   '没有可靠温度、频率、功耗或 PMU 遥测。native产物只限本机，不用于通用发布包。','',
                   '安装（关闭占用引擎的进程）：','',
-                  f'```powershell\n& "{sys.executable}" autotune.py --install-from "{self.run}"\n```']
+                  f'```powershell\n& "{sys.executable}" "{ROOT / "tools/tune.py"}" --install-from "{self.run}"\n```']
         (self.run/'REPORT.md').write_text('\n'.join(lines)+'\n',encoding='utf8')
 
 
@@ -656,9 +661,9 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode',choices=['quick','full'],default='quick')
     config_root=build_settings.config_root(ROOT)
-    default_config=config_root/'config.yaml'
-    if not default_config.is_file():default_config=config_root/'config_football.yaml'
-    parser.add_argument('--config',default=str(default_config))
+    default_config = config_root / build_settings.DEFAULT_TUNE_CONFIG
+    parser.add_argument('--config', default=str(default_config),
+                        help=f'测速配置文件，推荐 TOML，默认使用 {default_config.name}')
     parser.add_argument('--target',choices=['ui','standard'],default='ui')
     parser.add_argument('--speed',type=float,help='Previous real engine throughput in T/day (float)')
     parser.add_argument('--minutes',type=float,help='Expected testing minutes (soft target), excluding compilation; recommended 20')
@@ -682,6 +687,7 @@ def main():
     if not config_path.is_file():
         parser.error(f'配置文件不存在：{config_path}')
     args.config = str(config_path.resolve())
+    print(f'本次测速使用 {args.config}', flush=True)
     try:
         if args.speed is None:
             args.speed = float(input('此前测号速度是多少 T/day？（浮点数，例如 1.5）：'))

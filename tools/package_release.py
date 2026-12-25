@@ -25,16 +25,19 @@ from datetime import datetime
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pbb import _build as build
-from pbb import build_settings, paths
+from pbb import build_settings, config_file, paths
 
 from _archive import write_zip_atomic
 
 ROOT = paths.REPO_ROOT
 
 DIST_DIR = "dist_releases/" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-CONFIG_NAMES = {'config.yaml', 'config.json', 'config.toml',
-                'config_football.yaml', 'config.example.yaml', 'config.example.json', 'config.example.toml',
-                'config_flex.example.yaml', 'config_words_sequential.yaml'}
+CONFIG_NAMES = {'config.toml', build_settings.DEFAULT_TUNE_CONFIG, 'config_football.toml',
+                'config.example.json', 'config.example.toml', 'config_flex.example.toml',
+                'config_words_sequential.toml'}
+# 重新使用旧的打包暂存目录时，清除旧模板，避免它们混进完整包。
+LEGACY_CONFIG_NAMES = {'config.yaml', 'config.json', 'config_football.yaml', 'config.example.yaml',
+                       'config_flex.example.yaml', 'config_words_sequential.yaml', 'config_sby.yaml'}
 # 应用设置：和测号配置分开放（config/ 只放"要测什么"，settings/ 放程序自己的选择/偏好）。
 # build_config.fresh.json 是仓库里的模板，随包只带一份未测试的 build_config.json。
 SETTINGS_NAMES = {'build_config.json', 'build_config.fresh.json', 'ui_settings.json'}
@@ -110,14 +113,13 @@ def release_version() -> str:
 def distribution_configs():
     """生成发布包 config/ 目录里的全部**测号配置**（名称 → 字节内容）。"""
     config_dir = build_settings.config_root(ROOT)
-    # 除 config.yaml 外的配置：示例、足球配置等，按原样带出。
-    configs = {name: source_payload(config_dir / name) for name in CONFIG_NAMES
-               if name not in ('config.yaml', 'config.json', 'config.toml')
-               and (config_dir / name).is_file()}
-    if not (config_dir / 'config_football.yaml').is_file():
-        raise SystemExit(f"Missing {config_dir / 'config_football.yaml'}: the shipped config.yaml is generated from it.")
-    # 发布的 config.yaml 由足球配置生成（README.md 有说明）。
-    configs['config.yaml'] = (config_dir / 'config_football.yaml').read_bytes()
+    # config.toml 从足球模板生成，避免将本机的个人配置与进度带入发布包。
+    templates = CONFIG_NAMES - {'config.toml'}
+    missing = [config_dir / name for name in templates if not (config_dir / name).is_file()]
+    if missing:
+        raise SystemExit('Missing configuration templates:\n' + _describe(missing))
+    configs = {name: source_payload(config_dir / name) for name in templates}
+    configs['config.toml'] = configs['config_football.toml']
     return configs
 
 
@@ -133,16 +135,18 @@ def distribution_settings():
     settings = {'build_config.json': (json.dumps(build_settings.fresh(), indent=2) + '\n').encode()}
     ui_settings = build_settings.settings_root(ROOT) / 'ui_settings.json'
     if ui_settings.is_file():
-        settings['ui_settings.json'] = ui_settings.read_bytes()
+        payload = json.loads(ui_settings.read_text(encoding='utf8'))
+        # 开发机可能选过旧模板或个人文件。发布包只用随包提供的 TOML 启动。
+        if payload.get('default_config') not in CONFIG_NAMES or not payload['default_config'].endswith('.toml'):
+            payload['default_config'] = 'config_football.toml'
     else:
         config_dir = build_settings.config_root(ROOT)
-        football = config_dir / 'config_football.yaml'
+        football = config_dir / 'config_football.toml'
         if not football.is_file():
             raise SystemExit(f'Missing {football}: cannot derive ui_settings.json defaults')
-        import yaml
-        payload = {'default_config': 'config_football.yaml',
-                   'collection': (yaml.safe_load(football.read_text(encoding='utf8')) or {}).get('collection', {})}
-        settings['ui_settings.json'] = (json.dumps(payload, ensure_ascii=False, indent=2) + '\n').encode()
+        payload = {'default_config': football.name,
+                   'collection': config_file.load_config(football)['collection']}
+    settings['ui_settings.json'] = (json.dumps(payload, ensure_ascii=False, indent=2) + '\n').encode()
     return settings
 
 
@@ -157,12 +161,12 @@ def stage_configs(root):
     """
     (root / 'config').mkdir(parents=True, exist_ok=True)
     (root / 'settings').mkdir(parents=True, exist_ok=True)
-    # 先全清再写：结果恰好是分发包那套文件，旧版本残留的 config.json/config.toml 之类
+    # 先全清再写：结果恰好是分发包那套文件，旧版本残留的模板
     # 不会跟着进新包；两个目录还互为对方名的清理对象（config/ 里不留 build_config.json，
     # settings/ 里不留测号配置）。
     for directory in (root, root / 'source', root / 'PBBMonitor/_internal',
                       root / 'config', root / 'settings'):
-        for name in CONFIG_NAMES | SETTINGS_NAMES:
+        for name in CONFIG_NAMES | LEGACY_CONFIG_NAMES | SETTINGS_NAMES:
             (directory / name).unlink(missing_ok=True)
     for name, data in distribution_configs().items():
         (root / 'config' / name).write_bytes(data)
@@ -250,9 +254,6 @@ def source_paths():
         "tests/test_autostart.py", "tests/test_extended_charset.py",
         # 发布包内的自动测速入口与开发入口。
         "tune_quick.bat", "tune_full.bat", "run.bat", "run.sh", "run_ui.bat",
-        # 配置模板（发布包 config/ 由 distribution_configs() 统一生成，这里只在源码目录留示例）。
-        "config.example.yaml", "config.example.json", "config.example.toml",
-        "config_football.yaml",
     )]
     return [path for path in paths
             if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"]
@@ -345,7 +346,7 @@ def main():
     def fill(archive):
         # 冻结的监控器包（跳过其中的配置，配置统一由 config/ 与 settings/ 提供）。
         for path in monitor.rglob("*"):
-            if path.is_file() and path.name not in CONFIG_NAMES | SETTINGS_NAMES:
+            if path.is_file() and path.name not in CONFIG_NAMES | LEGACY_CONFIG_NAMES | SETTINGS_NAMES:
                 archive.write(path, Path("PBB") / path.relative_to(DIST_DIR))
         # 顶层说明文档：Markdown 与其导出的 PDF 一起带出。
         for md_path, pdf_path in PDF_SOURCES:
@@ -354,7 +355,7 @@ def main():
         archive.write(f"{DOCS_DIR}/PACKAGING.md", "PBB/PACKAGING.md")
         # 源码与资源：改写到发布包的 source/ 目录下，保持仓库内相对结构。
         for path in source_paths():
-            if path.name not in CONFIG_NAMES | SETTINGS_NAMES:
+            if path.name not in CONFIG_NAMES | LEGACY_CONFIG_NAMES | SETTINGS_NAMES:
                 archive.writestr(str(Path("PBB/source") / path).replace('\\', '/'), source_payload(path))
         # 测号配置放外层 config/，应用设置（未测试的构建选择）放外层 settings/。
         for name, data in distribution_configs().items():

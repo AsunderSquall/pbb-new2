@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from importlib.util import find_spec
 import unittest
 from unittest.mock import patch
 
@@ -72,7 +73,7 @@ class FlexConfigTests(unittest.TestCase):
     def test_yaml_json_toml_roundtrip(self):
         cfg=config();cfg.pop('character_set')
         with tempfile.TemporaryDirectory(dir=paths.BUILD_DIR) as directory:
-            for ext in ('yaml','json','toml'):
+            for ext in ('toml', 'json') + (('yaml',) if find_spec("yaml") else ()):
                 path=Path(directory)/('flex.'+ext)
                 ui.save_config(path,cfg)
                 self.assertEqual(ui.load_config(str(path)),cfg)
@@ -99,7 +100,7 @@ class FlexConfigTests(unittest.TestCase):
             file.write_text('护球\n盘带\n护球\n', encoding='utf-8-sig')
             cfg=config();cfg['character_sets']={'词':{'single_char_length':6,'file':'words.txt'}}
             cfg['format']=[{'charset':'词'},' ',{'charset':'词'}]
-            path=Path(directory)/'config.yaml';ui.save_config(path,cfg)
+            path=Path(directory)/'config.toml';ui.save_config(path,cfg)
             loaded=ui.load_config(str(path));task=_build_task_config(loaded)
             self.assertEqual(engine._build_charset(task['character_sets']['词']), '护球盘带护球'.encode().hex())
             self.assertEqual(ui.Monitor._charset_size(loaded['character_sets']['词']),3)
@@ -144,7 +145,7 @@ class FlexConfigTests(unittest.TestCase):
         cfg=config();cfg.pop('character_set')
         with tempfile.TemporaryDirectory(dir=paths.BUILD_DIR) as directory, \
                 patch.object(ui.messagebox, 'showerror', side_effect=AssertionError('编辑器不应显示错误弹窗')):
-            path=Path(directory)/'editor.yaml';ui.save_config(path,cfg)
+            path=Path(directory)/'editor.toml';ui.save_config(path,cfg)
             window=ui.Monitor();window.withdraw()
             try:
                 window._set_config_path(str(path))

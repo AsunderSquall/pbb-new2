@@ -14,6 +14,7 @@ import sys
 import tempfile
 import tkinter as tk
 import types
+from importlib.util import find_spec
 import unittest
 from unittest.mock import Mock, patch
 
@@ -237,25 +238,23 @@ class DefaultConfigTests(unittest.TestCase):
 
     def test_default_config_comes_from_ui_settings(self):
         with tempfile.TemporaryDirectory() as temp:
-            (Path(temp) / 'real.yaml').write_text('x', encoding='utf8')
-            (Path(temp) / 'config.yaml').write_text('fallback', encoding='utf8')
+            for name in ('real.toml', 'config.toml'):
+                ui.save_config(Path(temp) / name, ui.blank_config())
             # 设置文件在 SETTINGS_DIR，测号配置在 CONFIG_DIR —— 两个都要指到临时目录，
             # 否则测试会改写仓库里真实的 settings/ui_settings.json。
             with patch.object(ui, 'SETTINGS_DIR', os.path.join(temp, 'settings')), \
-                 patch.object(ui, 'CONFIG_DIR', temp), \
-                 patch.object(ui, 'load_config', side_effect=lambda path: {'ok': True}), \
-                 patch.object(ui.ConfigSelector, 'is_search_config', staticmethod(lambda cfg: True)):
-                ui.save_ui_settings({'default_config': 'real.yaml'})
-                self.assertEqual(os.path.basename(ui.default_config_path()), 'real.yaml')
-                # 设置了但文件不存在 → 回退到 config.yaml
-                ui.save_ui_settings({'default_config': 'missing.yaml'})
-                self.assertEqual(os.path.basename(ui.default_config_path()), 'config.yaml')
+                 patch.object(ui, 'CONFIG_DIR', temp):
+                ui.save_ui_settings({'default_config': 'real.toml'})
+                self.assertEqual(os.path.basename(ui.default_config_path()), 'real.toml')
+                # 设置了但文件不存在 → 回退到 config.toml
+                ui.save_ui_settings({'default_config': 'missing.toml'})
+                self.assertEqual(os.path.basename(ui.default_config_path()), 'config.toml')
 
     def test_ui_settings_round_trip_and_corrupt_file_is_ignored(self):
         with tempfile.TemporaryDirectory() as temp:
             with patch.object(ui, 'SETTINGS_DIR', os.path.join(temp, 'settings')):
-                ui.save_ui_settings({'default_config': 'a.yaml', 'other': 1})
-                self.assertEqual(ui.load_ui_settings(), {'default_config': 'a.yaml', 'other': 1})
+                ui.save_ui_settings({'default_config': 'a.toml', 'other': 1})
+                self.assertEqual(ui.load_ui_settings(), {'default_config': 'a.toml', 'other': 1})
                 Path(ui.ui_settings_path()).write_text('{ not json', encoding='utf8')
                 self.assertEqual(ui.load_ui_settings(), {})
 
@@ -274,9 +273,7 @@ class DefaultThresholdsTests(unittest.TestCase):
 
     def test_repository_ui_settings_match_the_football_config(self):
         """仓库里的 ui_settings.json 必须就是足球配置的阈值（随包默认值）。"""
-        import yaml
-        football = yaml.safe_load(
-            (Path(ui.CONFIG_DIR) / 'config_football.yaml').read_text(encoding='utf8'))
+        football = ui.load_config('config_football.toml')
         shipped = json.loads((Path(ui.SETTINGS_DIR) / 'ui_settings.json').read_text(encoding='utf8'))
         self.assertEqual(shipped.get('collection'), football['collection'])
 
@@ -290,7 +287,7 @@ class EditorDefaultButtonsTests(unittest.TestCase):
         self._patches = [patch.object(ui, 'SETTINGS_DIR', self.settings_dir)]
         for item in self._patches:
             item.start()
-        ui.save_ui_settings({'default_config': 'config_football.yaml',
+        ui.save_ui_settings({'default_config': 'config_football.toml',
                              'collection': {'min_qp': 5400, 'score_list': 'qp,qd',
                                             'score_mode': 'all', 'collect_mode': 1}})
         self.app = ui.Monitor()
@@ -333,7 +330,7 @@ class EditorDefaultButtonsTests(unittest.TestCase):
         saved = ui.load_ui_settings()
         self.assertEqual(saved['collection']['min_qp'], 1234)
         # 「设为默认评分」不该改启动默认配置（那是选择器「设为启动默认」的职责）。
-        self.assertEqual(saved['default_config'], 'config_football.yaml')
+        self.assertEqual(saved['default_config'], 'config_football.toml')
 
     def test_default_score_buttons_live_on_the_score_page(self):
         """两个按钮必须在「评分」页里，且编辑器顶部不再有它们的旧版本。"""
@@ -359,9 +356,9 @@ class EditorDefaultButtonsTests(unittest.TestCase):
             self.app.update()
             rows = {selector.tree.item(item, 'values')[0]: selector.tree.item(item, 'values')[-1]
                     for item in selector.tree.get_children()}
-            self.assertEqual(rows.get('config_football.yaml'), '★ 默认')
+            self.assertEqual(rows.get('config_football.toml'), '★ 默认')
             self.assertTrue(all(value == '' for name, value in rows.items()
-                                if name != 'config_football.yaml'))
+                                if name != 'config_football.toml'))
         finally:
             selector.destroy()
 
@@ -456,7 +453,7 @@ class WhitespaceRoundTripTests(unittest.TestCase):
         cfg['suffixes'] = [{'name': ' 后'}]
         cfg['team_name'] = ' 队 '
         with tempfile.TemporaryDirectory() as temp:
-            for suffix in ('.yaml', '.json', '.toml'):
+            for suffix in ('.toml', '.json') + (('.yaml', '.yml') if find_spec("yaml") else ()):
                 with self.subTest(suffix=suffix):
                     path = os.path.join(temp, 'c' + suffix)
                     ui.save_config(path, cfg)
@@ -503,7 +500,9 @@ class LowThreadWarningTests(unittest.TestCase):
         self.app.destroy()
 
     def confirm(self, threads, auto, answer=False):
+        # 解析 -1 和计算提示阈值时都用同一台模拟机器的线程数。
         with patch.object(ui, 'available_threads', return_value=auto), \
+             patch('pbb.threading_config.available_threads', return_value=auto), \
              patch.object(ui.messagebox, 'askyesno', return_value=answer) as ask:
             self.app.threads_var.set(str(threads))
             return self.app._confirm_thread_count(), ask

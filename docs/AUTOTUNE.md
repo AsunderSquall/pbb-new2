@@ -5,17 +5,19 @@
 也可以直接运行：
 
 ```powershell
-.venv/Scripts/python.exe autotune.py --mode quick --config config_football.yaml --speed 6.1 --minutes 20
-.venv/Scripts/python.exe autotune.py --mode full --config config_football.yaml --speed 6.1 --minutes 20
+.venv/Scripts/python.exe tools/tune.py --mode quick --speed 6.1 --minutes 20
+.venv/Scripts/python.exe tools/tune.py --mode full --speed 6.1 --minutes 20
 ```
 
 需要项目 Python 依赖、有效的 Python 核心模块及 GCC/g++；暂不支持 MSVC/icpx 调优。离线包的批处理优先使用随包 Python。测评前暂停其他测号任务，清除自定义 `PBB_CXXFLAGS` / `PBB_SRC_DIR`。多个前缀各自配置枚举范围的模式暂不支持。
 
-**调优请用随机模式的配置**（默认就是 `config/config.yaml`）。`--config` 只决定"拿什么负载去测引擎吞吐"，与你要测什么名字无关；顺序模式（`enumeration.mode: 1`）配置的区间是"全局总控制器 + 每前缀布局"两层的，tune 按 `range_L/range_R` 切测量窗口的算法与它不兼容，会退化成整段扫描。外层的 `tune_full.bat` / `tune_quick.bat` 会把参数透传，需要换负载时用 `tune_full.bat --config <文件名>`；不带时用 `config/config.yaml`，没有该文件则退回 `config_football.yaml`。
+**快速和完整测速默认使用 `config/config_sby.toml`**。该配置使用模式 2，从 45 个前缀中随机抽取，用数字和大小写英文字母组成 9 位变量部分，保留评分列输出。测速从 0 开始，不读取个人配置的续测进度。启动时和 `REPORT.md` 中都会显示实际使用的配置路径。
+
+要使用其他配置，可运行 `tune_full.bat --config config_football.toml` 或 `tune_quick.bat --config sby.toml`。文件名按当前工作目录、外层 `config/` 的顺序查找，也可以传绝对路径。仅支持随机模式 2、3、4，不支持逐前缀区间。该选项只影响测速，不会修改 UI 和 CLI 的启动默认配置。
 
 ## 持久构建配置
 
-发布包最外层 `settings/build_config.json` 初始为 `tested: false`、`status: "none"`，其他开关为当前默认值。测号配置（`config.yaml`、足球配置和配置示例）放在 `config/`，应用设置（`build_config.json`、`ui_settings.json`）放在 `settings/`；两者都不放在 source 或 PBBMonitor/_internal 中。旧包把 `build_config.json` 放在 `config/` 下，仍然读得到（迁移期兼容），但新写入一律进 `settings/`。未测试时 native 构建使用原有默认参数。普通/UI 引擎通过 `build.py` 读取同一份配置；Python 核心不使用这些引擎优化开关。
+发布包最外层 `settings/build_config.json` 初始为 `tested: false`、`status: "none"`，其他开关为当前默认值。测号配置（`config.toml`、足球配置和配置示例）放在 `config/`，应用设置（`build_config.json`、`ui_settings.json`）放在 `settings/`；两者都不放在 source 或 PBBMonitor/_internal 中。旧包把 `build_config.json` 放在 `config/` 下，仍然读得到（迁移期兼容），但新写入一律进 `settings/`。未测试时 native 构建使用原有默认参数。普通/UI 引擎通过 `build.py` 读取同一份配置；Python 核心不使用这些引擎优化开关。
 
 测评从有效的已测试配置开始，否则从默认值开始。每接受一项改动，后续候选就以这个累积组合编译和测试，不再分别与最初默认比较。中间状态写入测评目录的 `build_config.progress.json`，不会提前把未完成组合用于正式引擎。最终组合还必须与本轮起点重复确认；不通过就保留起点。
 
@@ -29,7 +31,9 @@
 
 脚本根据可用测试时间、预计邻居数、配对轮数及最终确认预留，分配每个完整任务的时间。枚举范围长度按下式计算，并向下取整到一百万的整数倍，最少一百万：
 
-`范围长度 = T/day × 0.9 × 10^12 ÷ 86400 × 单任务秒数 ÷ 前后缀组合数`
+`范围长度 = T/day × 0.9 × 10^12 ÷ 86400 × 单任务秒数`
+
+随机模式每个分块只选取一对前后缀，整个范围只跑一次。即使有 45 个前缀，按 7.2 T/day 估算的 2 秒任务仍为 1.5 亿个候选。
 
 每次接受新组合后，用实测速度重新计算后续任务量。每一对比较仍使用相同候选范围、种子和输出设置。输入速度只负责估算初始量，不作为比较成绩。计算记录在 `test_plan.json`，实际每轮参数保存在 `runs/`。
 
@@ -37,9 +41,9 @@
 
 ## 候选与验证
 
-默认配置的 `threads.worker_threads: -1` 表示自动检测当前进程可用逻辑CPU数（优先使用亲和性）；tune启动时解析一次，并显示实际线程数与本机可用逻辑CPU数。用户明确配置1～256时保留该值，即使它与自动检测值不同。full/quick全程使用同一线程数，不扫描线程数。CLI、UI和普通任务共用该解析规则。
+默认配置的 `threads.worker_threads = -1` 表示自动检测当前进程可用逻辑CPU数（优先使用亲和性）；tune启动时解析一次，并显示实际线程数与本机可用逻辑CPU数。用户明确配置1～256时保留该值，即使它与自动检测值不同。full/quick全程使用同一线程数，不扫描线程数。CLI、UI和普通任务共用该解析规则。
 
-**随包配置必须写 `-1`。** 发布包的 `config.yaml` 由 `config_football.yaml` 生成，模板里写死线程数就等于给所有用户写死：核少的机器过载降频，核多的机器用不满，测出来的速度也不可与别的机器比较。配置里写了具体值时，tune 若发现它超过本机可用逻辑CPU，会打印警告并照旧使用（显式配置优先），同时把实际线程数和本机可用逻辑CPU分别记进 `environment.json`、`selection.json` 与 `REPORT.md`。`pbb_linux/` 的配置是从同一份模板复制的，同样必须是 `-1`；Linux 侧的 tune 也因此会把 `-1` 解析成 `os.cpu_count()` 再交给引擎（引擎收到 `-1` 会一个 consumer 都不创建，任务将永远跑不完）。
+**随包配置必须写 `-1`。** 发布包的 `config.toml` 由 `config_football.toml` 生成，模板里写死线程数就等于给所有用户写死：核少的机器过载降频，核多的机器用不满，测出来的速度也不可与别的机器比较。配置里写了具体值时，tune 若发现它超过本机可用逻辑CPU，会打印警告并照旧使用（显式配置优先），同时把实际线程数和本机可用逻辑CPU分别记进 `environment.json`、`selection.json` 与 `REPORT.md`。`pbb_linux/` 的配置是从同一份模板复制的，同样必须是 `-1`；Linux 侧的 tune 也因此会把 `-1` 解析成 `os.cpu_count()` 再交给引擎（引擎收到 `-1` 会一个 consumer 都不创建，任务将永远跑不完）。
 
 ## 测量噪声与判定力度
 
@@ -76,7 +80,7 @@
 每次在 `build/autotune/日期_时间/` 隔离保存源码、配置、完整编译命令、参数、输出、哈希、每轮速度及报告，不碰生产输出或 resume。完成测试默认只发布构建配置，不立即替换正式二进制。关闭占用引擎的程序后，安装已验证的普通/UI 二进制：
 
 ```powershell
-.venv/Scripts/python.exe autotune.py --install-from build/autotune/日期_时间
+.venv/Scripts/python.exe tools/tune.py --install-from build/autotune/日期_时间
 ```
 
 可用 `--apply` 在测评成功后直接安装；用 `--no-write-config` 做完全隔离的评估，保留根目录配置。安装核对本机、源码、结果状态和二进制哈希，备份原二进制、清单及构建配置，失败时恢复。
@@ -84,7 +88,7 @@
 安装后回退（先关闭引擎）：
 
 ```powershell
-.venv/Scripts/python.exe autotune.py --rollback-from build/autotune/日期_时间
+.venv/Scripts/python.exe tools/tune.py --rollback-from build/autotune/日期_时间
 ```
 
 回退拒绝覆盖安装后再修改的文件。只发布配置、没有安装时，可将本轮 build_config.before.json 恢复到发布包的 settings/build_config.json，然后 Rebuild。同一结果目录只能安装一次。

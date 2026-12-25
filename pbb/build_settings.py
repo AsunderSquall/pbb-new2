@@ -18,6 +18,9 @@ from pathlib import Path
 
 from . import paths
 
+# 自动测速单独选择负载，不跟随 UI / CLI 的测号启动配置。
+DEFAULT_TUNE_CONFIG = 'config_sby.toml'
+
 # 默认构建选项(与 settings/build_config.fresh.json 的 options 保持一致)。
 # 键集是固定的, load() 会据此逐项校验; 含义:
 #   lto      -flto;  ksa 分段 KSA;  attr 属性 min/max;  copy 编码复制;
@@ -52,7 +55,6 @@ def package_root(base):
 def config_root(base):
     # 测号配置目录：包根下的 config/；若包根本身没有 config/（开发仓库尚未建立
     # config 目录的兼容情况），就用包根本身。
-    base = Path(base)
     outer = package_root(base)
     return outer / "config" if (outer / "config").is_dir() else outer
 
@@ -197,44 +199,36 @@ def _looks_like_search_config(cfg) -> bool:
     if not isinstance(cfg, dict):
         return False
     if 'character_sets' in cfg or 'format' in cfg:
-        return all(key in cfg for key in ('character_sets', 'enumeration', 'collection'))
+        return all(key in cfg for key in ('format', 'character_sets', 'enumeration', 'collection'))
     return all(key in cfg for key in ('character_set', 'prefixes', 'suffixes', 'enumeration', 'collection'))
 
 
-def default_config_path(base=None):
-    """不带 ``-c`` 时的默认配置：界面设置里的启动默认 → config.yaml → config_football.yaml
-    → 配置目录里第一个像测号配置的文件（按文件名排序）。
-
-    **为什么命令行也要读界面设置**：``start_cli.bat`` 直接双击运行时以前写死
-    ``-c config\\config.yaml``，而随包只带 ``config_football.yaml``，于是报
-    「配置文件不存在」；现在命令行与界面共用同一个"启动默认"。
-    """
+def find_startup_config(root, wanted=None):
+    """UI 和 CLI 共用的启动顺序。尊重显式选择，自动发现优先选 TOML。"""
     from .config_file import load_config
 
-    root = config_root(base)
-    wanted = str(load_ui_settings(base).get("default_config") or "").strip()
-    if wanted:
-        candidate = Path(wanted) if os.path.isabs(wanted) else Path(root) / wanted
+    root = Path(root)
+    wanted = str(wanted or "").strip()
+    names = [wanted] if wanted else []
+    names.extend(("config.toml", "config_football.toml"))
+    try:
+        files = sorted(root.iterdir(), key=lambda p: p.name.casefold())
+    except OSError:
+        files = []
+    for suffix in (".toml", ".json"):
+        names.extend(p.name for p in files if p.suffix.lower() == suffix)
+    for name in dict.fromkeys(names):
+        candidate = root / name
         if candidate.is_file():
             try:
                 if _looks_like_search_config(load_config(candidate)):
                     return candidate
             except Exception:
-                pass
-    for name in ("config.yaml", "config_football.yaml", "config.json", "config.toml"):
-        candidate = Path(root) / name
-        if candidate.is_file():
-            return candidate
-    try:
-        for name in sorted(os.listdir(root)):
-            candidate = Path(root) / name
-            if (candidate.is_file()
-                    and candidate.suffix.lower() in (".yaml", ".yml", ".json", ".toml")):
-                try:
-                    if _looks_like_search_config(load_config(candidate)):
-                        return candidate
-                except Exception:
-                    continue
-    except OSError:
-        pass
+                # 文件可能已损坏或依赖的词库已移动，继续查找可用配置。
+                continue
     return None
+
+
+def default_config_path(base=None):
+    """命令行未传 -c 时使用界面保存的启动配置，其次查找 TOML 模板。"""
+    return find_startup_config(config_root(base), load_ui_settings(base).get("default_config"))

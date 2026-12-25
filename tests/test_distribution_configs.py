@@ -19,11 +19,30 @@ _REPO_ONLY = unittest.skipUnless(_REPO_INPUTS, '需要仓库根（VERSION 等）
 
 
 class DistributionConfigTests(unittest.TestCase):
+    def test_sby_tuning_preset_is_shipped_separately_from_search_defaults(self):
+        configs = package_release.distribution_configs()
+        self.assertEqual(configs['config.toml'], configs['config_football.toml'])
+        self.assertFalse(any(name.endswith(('.yaml', '.yml')) for name in configs))
+        self.assertNotIn('sby.toml', configs)
+        name = build_settings.DEFAULT_TUNE_CONFIG
+        preset = build_settings.config_root(ROOT) / name
+        self.assertEqual(configs[name], preset.read_bytes())
+        if (ROOT / 'pbb_linux').is_dir():
+            self.assertEqual((ROOT / 'pbb_linux/config' / name).read_bytes(), configs[name])
+        cfg = ui.load_config(str(preset))
+        _validate_config(cfg)
+        task = _build_task_config(cfg)
+        self.assertEqual((task['mode'], task['variable_len'], task['range_L']), (2, 9, 0))
+        self.assertEqual(len(set(task['prefixes'])), 45)
+        self.assertEqual(task['scl'], 1)
+        self.assertEqual(len(bytes.fromhex(engine._build_charset(task['character_set']))), 62)
+        self.assertEqual((task['n_threads'], task['output_xp'], task['collect_mode']), (-1, 1, 1))
+
     def test_all_bundled_search_configs_include_pp_and_pd(self):
         files=[build_settings.config_root(ROOT)/n for n in package_release.CONFIG_NAMES if n!='build_config.json']
         linux=ROOT/'pbb_linux/config'
         if linux.is_dir():
-            files.extend(p for p in linux.glob('config*') if p.suffix in ('.yaml','.json','.toml'))
+            files.extend(p for p in linux.glob('config*') if p.suffix in ('.toml','.json'))
         checked=0
         for path in files:
             if not path.is_file():continue
@@ -40,7 +59,7 @@ class DistributionConfigTests(unittest.TestCase):
     def test_bundled_configs_never_hardcode_a_machine_thread_count(self):
         """随包配置的线程数必须是 -1（自动），不能带某一台机器的具体值。
 
-        7.0.0 的 config_football.yaml 写死过 worker_threads: 40，而发布的 config.yaml
+        7.0.0 的足球模板写死过 worker_threads = 40，而发布的默认配置
         正是由它生成 —— 于是所有用户都在用 40 线程，任何机器上都一样：核少的机器过载
         降频，核多的机器用不满，测速数据也不可与别的机器比较。pbb_linux 的配置是从
         那份文件复制的，同样必须保持 -1。这条用例把该回退钉住。
@@ -48,7 +67,7 @@ class DistributionConfigTests(unittest.TestCase):
         files=[build_settings.config_root(ROOT)/n for n in package_release.CONFIG_NAMES if n!='build_config.json']
         linux=ROOT/'pbb_linux/config'
         if linux.is_dir():
-            files.extend(p for p in linux.glob('config*') if p.suffix in ('.yaml','.json','.toml'))
+            files.extend(p for p in linux.glob('config*') if p.suffix in ('.toml','.json'))
         checked=0
         for path in files:
             if not path.is_file():continue
@@ -62,7 +81,7 @@ class DistributionConfigTests(unittest.TestCase):
     @_REPO_ONLY
     def test_outer_config_word_files_and_archive_payload_match(self):
         configs=package_release.distribution_configs()
-        self.assertIn('config_words_sequential.yaml',configs)
+        self.assertIn('config_words_sequential.toml',configs)
         # 测号配置里不再夹带 build_config.json：它是应用设置，进 settings/。
         self.assertNotIn('build_config.json',configs)
         self.assertFalse(json.loads(package_release.distribution_settings()['build_config.json'])['tested'])
@@ -70,7 +89,7 @@ class DistributionConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=paths.BUILD_DIR) as directory:
             outer=Path(directory)
             package_release.stage_configs(outer)
-            cfg=ui.load_config(str(outer/'config/config_words_sequential.yaml'))
+            cfg=ui.load_config(str(outer/'config/config_words_sequential.toml'))
             _validate_config(cfg)
             self.assertTrue((outer/'settings/build_config.json').is_file())
             self.assertFalse((outer/'config/build_config.json').exists())
@@ -86,18 +105,33 @@ class DistributionConfigTests(unittest.TestCase):
             self.assertEqual(body.decode('utf8'),'重要的经济必须地发展')
             for name,data in package_release.distribution_charsets().items():
                 self.assertEqual((outer/'charsets'/name).read_bytes(),data)
-            self.assertEqual((outer/'config/config_words_sequential.yaml').read_bytes(),configs['config_words_sequential.yaml'])
+            self.assertEqual((outer/'config/config_words_sequential.toml').read_bytes(),configs['config_words_sequential.toml'])
+
+    def test_release_defaults_ignore_private_or_legacy_choices(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(dir=paths.BUILD_DIR) as directory:
+            root = Path(directory)
+            (root / 'settings').mkdir()
+            (root / 'config').mkdir()
+            football = build_settings.config_root(ROOT) / 'config_football.toml'
+            (root / 'config' / football.name).write_bytes(football.read_bytes())
+            settings = root / 'settings/ui_settings.json'
+            with patch.object(package_release, 'ROOT', root), patch.dict(sys.modules, {'yaml': None}):
+                for choice in (None, 'personal.yaml', 'user.toml', 'config.example.json'):
+                    if choice:
+                        settings.write_text(json.dumps({'default_config': choice}), encoding='utf8')
+                    shipped = json.loads(package_release.distribution_settings()['ui_settings.json'])
+                    self.assertEqual(shipped['default_config'], football.name)
+        self.assertEqual(build_settings.default_config_path(), Path(ui.default_config_path()))
 
     def test_ui_settings_is_shipped_with_the_football_thresholds(self):
         """ui_settings.json 要随包发布：启动默认配置 + 新配置的默认阈值。"""
-        import yaml
         settings = package_release.distribution_settings()
         shipped = json.loads(settings['ui_settings.json'])
         # 发布包里 config/ 在包根（与 source/ 同级），所以走 config_root 而不是 ROOT。
-        football = yaml.safe_load(
-            (Path(build_settings.config_root(ROOT)) / 'config_football.yaml').read_text(encoding='utf8'))
+        football = ui.load_config(str(build_settings.config_root(ROOT) / 'config_football.toml'))
         self.assertEqual(shipped['collection'], football['collection'])
-        self.assertEqual(shipped['default_config'], 'config_football.yaml')
+        self.assertEqual(shipped['default_config'], 'config_football.toml')
 
     @_REPO_ONLY
     def test_release_archive_names_end_with_the_version(self):

@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
+from importlib.util import find_spec
 import unittest
 from unittest.mock import Mock, patch
 
@@ -70,29 +71,31 @@ class ConfigLocationTests(unittest.TestCase):
             # source/ 里要有 pbb 包，才算"发布布局的源码目录"（package_root 的上浮判据）。
             (root/'source'/'pbb').mkdir(parents=True)
             (root/'source'/'pbb'/'__init__.py').write_text('')
+            staged_names = (package_release.CONFIG_NAMES | package_release.LEGACY_CONFIG_NAMES
+                            | package_release.SETTINGS_NAMES)
             for folder in ('source','PBBMonitor/_internal','config'):
                 (root/folder).mkdir(parents=True, exist_ok=True)
-                for name in package_release.CONFIG_NAMES | package_release.SETTINGS_NAMES:
+                for name in staged_names:
                     (root/folder/name).write_text('old')
             package_release.stage_configs(root)
-            self.assertTrue((root/'config/config.yaml').is_file())
+            self.assertTrue((root/'config/config.toml').is_file())
+            self.assertEqual({p.name for p in (root/'config').iterdir()}, package_release.CONFIG_NAMES)
             self.assertFalse(json.loads((root/'settings/build_config.json').read_text())['tested'])
             # 测号配置与应用设置各就各位，不能再混放
             self.assertFalse((root/'config/build_config.json').exists())
-            self.assertFalse((root/'settings/config.yaml').exists())
+            self.assertFalse((root/'settings/config.toml').exists())
             for folder in ('source','PBBMonitor/_internal','config','settings',''):
                 where = root / folder if folder else root
-                leftovers = [name for name in package_release.CONFIG_NAMES | package_release.SETTINGS_NAMES
+                leftovers = [name for name in staged_names
                              if (where / name).is_file() and (where / name).read_bytes() == b'old']
                 self.assertEqual(leftovers, [], f'{folder or "包根"} 里残留了旧配置: {leftovers}')
             self.assertEqual(build_settings.config_root(root/'source'),root/'config')
             self.assertEqual(build_settings.config_root(root/'PBBMonitor/_internal'),root/'config')
 
-    # 编辑器两个保存选项的边界：保存到当前文件只动该文件；保存到 config.yaml 写到共用
-    # 配置目录、不碰原文件，并把 UI 的当前配置切到 config.yaml。两种情况都不该弹错误框。
+    # 编辑器保存已有配置时保留文件名和格式。
     # 夹具不建真窗口：用 Mock/SimpleNamespace 顶替 config_var、确认弹窗与控件同步。
     def test_editor_current_and_default_destinations(self):
-        cfg=ui.load_config('config_football.yaml')
+        cfg=ui.load_config('config_football.toml')
         with tempfile.TemporaryDirectory(dir=build.BUILD_DIR) as directory:
             root=Path(directory);current=root/'custom.json'
             state={'path':str(current)}
@@ -118,7 +121,7 @@ class ConfigLocationTests(unittest.TestCase):
     # 编辑器只有一个「保存」按钮：目标由文件名决定，缺扩展名补 .toml，
     # 且目录固定为 CONFIG_DIR（用户粘进整条路径也不会写歪）。
     def test_save_editor_targets_config_dir_by_name(self):
-        cfg=ui.load_config('config_football.yaml')
+        cfg=ui.load_config('config_football.toml')
         with tempfile.TemporaryDirectory(dir=build.BUILD_DIR) as directory:
             root=Path(directory)
             name_var=Mock();name_var.get.return_value='我的配置'
@@ -133,13 +136,53 @@ class ConfigLocationTests(unittest.TestCase):
             self.assertTrue(saved.is_file(),f"应保存为 {saved}")
             self.assertEqual(ui.load_config(str(saved)),cfg)
 
+    def test_import_extensionless_toml_and_legacy_files_writes_toml_copies(self):
+        cfg = ui.load_config('config_football.toml')
+        with tempfile.TemporaryDirectory(dir=build.BUILD_DIR) as directory:
+            root = Path(directory)
+            target = root / 'config'
+            target.mkdir()
+            selector = Mock()
+            extensions = ['', '.yaml', '.yml'] if find_spec('yaml') else ['']
+            for index, ext in enumerate(extensions):
+                with self.subTest(extension=ext):
+                    source = root / ('personal' + ext)
+                    ui.save_config(source, cfg)
+                    original = source.read_bytes()
+                    with patch.object(ui, 'CONFIG_DIR', str(target)), \
+                         patch.object(ui.filedialog, 'askopenfilename', return_value=str(source)) as dialog, \
+                         patch.object(ui.messagebox, 'showerror') as error:
+                        ui.ConfigSelector._import_from_file(selector)
+                        error.assert_not_called()
+                        self.assertEqual(dialog.call_args.kwargs['filetypes'][0][1], '*.toml')
+                    filename = f'personal_{index + 1}.toml' if index else 'personal.toml'
+                    self.assertEqual(ui.load_config(str(target / filename)), cfg)
+                    self.assertEqual(source.read_bytes(), original)
+                    selector._open_editor_with_grab_handoff.assert_called_with(str(target / filename))
+            self.assertTrue(all(p.suffix == '.toml' for p in target.iterdir()))
+
+    @unittest.skipUnless(find_spec('yaml'), '需要旧格式解析器')
+    def test_explicit_legacy_default_works_but_is_not_auto_selected(self):
+        cfg = ui.load_config('config_football.toml')
+        with tempfile.TemporaryDirectory(dir=build.BUILD_DIR) as directory:
+            root = Path(directory)
+            existing = root / 'config.yaml'
+            ui.save_config(existing, cfg)
+            self.assertIsNone(build_settings.find_startup_config(root))
+            ui.save_config(root / 'config.toml', cfg)
+            self.assertEqual(build_settings.find_startup_config(root, existing.name), existing)
+            owner = SimpleNamespace(config_name_var=Mock())
+            owner.config_name_var.get.return_value = existing.name
+            with patch.object(ui, 'CONFIG_DIR', str(root)):
+                self.assertEqual(ui.Monitor._config_path(owner), str(existing))
+
     # 四种后缀（yaml/yml/json/toml）存了再读必须与内存中的配置等价：含中文、引号、
     # 反斜杠和换行的字段不能损坏。防的是编码/转义处理让配置悄悄变形。
     def test_yaml_json_toml_round_trip_preserves_nested_config(self):
-        cfg=ui.load_config('config_football.yaml')
+        cfg=ui.load_config('config_football.toml')
         cfg['team_name']='中文 "引号"\\换行\n队伍'
         with tempfile.TemporaryDirectory(dir=build.BUILD_DIR) as directory:
-            for suffix in ('.yaml','.yml','.json','.toml'):
+            for suffix in ('.toml', '.json') + (('.yaml', '.yml') if find_spec("yaml") else ()):
                 path=Path(directory)/('current'+suffix)
                 ui.save_config(path,cfg)
                 self.assertEqual(ui.load_config(str(path)),cfg)
@@ -149,7 +192,9 @@ class ConfigLocationTests(unittest.TestCase):
     def test_failed_toml_save_preserves_current_file(self):
         with tempfile.TemporaryDirectory(dir=build.BUILD_DIR) as directory:
             path=Path(directory)/'current.toml';path.write_text('old')
-            with self.assertRaises(ValueError):ui.save_config(path,{'unsupported':None})
+            with self.assertRaises(ValueError) as exc:
+                ui.save_config(path,{'unsupported':None})
+            self.assertNotIn('yaml', str(exc.exception).lower())
             self.assertEqual(path.read_text(),'old')
 
     # 回归：配置校验失败时，编辑器必须"弹窗并留在原地"，不能把监控器进程干掉。
@@ -160,7 +205,7 @@ class ConfigLocationTests(unittest.TestCase):
     # 既没有提示、也不知道哪里填错了。
     # 现在 _die() 抛 ConfigError（继承 Exception），各调用处既能捕获也能显示原因。
     def test_invalid_config_shows_error_instead_of_killing_process(self):
-        cfg = ui.load_config("config_football.yaml")
+        cfg = ui.load_config("config_football.toml")
         # min_cqd>0 但 score_list 里没有 cqd：门控会失效，属被明确拒绝的配置。
         cfg["collection"]["min_cqd"] = 4000
         cfg["collection"]["score_list"] = "qp,qd,pp,pd,cp,fp,wc,fs,pj"

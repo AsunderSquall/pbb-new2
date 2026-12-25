@@ -275,7 +275,7 @@ def main():
     print("[offline] Verifying with system Python/compiler paths removed...", flush=True)
     # 冒烟测试: 随包 Python 能 import 全部关键依赖(含 tkinter, 监控器 UI 需要),
     # 且 sysconfig/pybind11 的路径都指向随包目录而不是开发机上的安装。
-    smoke = run_verified([python, "-c", "import sys,sysconfig,pybind11,yaml,tkinter; "
+    smoke = run_verified([python, "-c", "import sys,sysconfig,pybind11,tomllib,tkinter; "
                           "print(sys.executable); print(sysconfig.get_path('include')); "
                           "print(pybind11.get_include()); root=tkinter.Tk(); root.withdraw(); root.destroy()"],
                          source, environment)
@@ -285,7 +285,7 @@ def main():
     run_verified([python, "tools/rebuild_local.py", "--no-sync"], source, environment)
     # 真跑一次小规模测号，关闭进度回写，避免把随包默认配置改成已测完的区间。
     print("[offline] Running main.py with the rebuilt Python core...", flush=True)
-    run_verified([python, "main.py", "-c", "../config/config_football.yaml", "--threads", "2",
+    run_verified([python, "main.py", "-c", "../config/config_football.toml", "--threads", "2",
                   "--range-end", "1000000", "--seed", "123", "--no-auto-start"], source, environment)
     print("[offline] Testing UI events, ordinary engine, editor and build safeguards...", flush=True)
     # 测试文件在 source/tests/ 下，用 discover 运行；各测试自带 sys.path 引导，

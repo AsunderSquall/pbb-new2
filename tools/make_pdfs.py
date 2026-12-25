@@ -32,6 +32,7 @@ CHROME_CANDIDATES = (
 # 打印样式：A4、微软雅黑、表格细边框、代码块不跨页、标题不孤行。
 STYLE = """
 @page { size: A4; margin: 18mm 16mm; }
+#title-block-header { display: none; } /* 文档已有标题，隐藏 pandoc 自动添加的文件名 */
 body { font-family: "Microsoft YaHei", "Sarasa Mono SC", sans-serif; font-size: 10.5pt;
        line-height: 1.6; color: #1a1a1a; }
 h1 { font-size: 20pt; border-bottom: 2px solid #333; padding-bottom: 6px; }
@@ -40,7 +41,7 @@ h3 { font-size: 12.5pt; margin-top: 14px; }
 table { border-collapse: collapse; width: 100%; font-size: 9.5pt; }
 th, td { border: 1px solid #999; padding: 4px 6px; vertical-align: top; }
 th { background: #f0f0f0; }
-pre { background: #f6f6f6; border: 1px solid #ddd; padding: 8px; font-size: 8.5pt;
+pre { background: #f6f6f6; border: 1px solid #ddd; padding: 8px; font-size: 8.5pt; line-height: 1.3;
       white-space: pre-wrap; word-break: break-all; page-break-inside: avoid; }
 code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 9pt; }
 blockquote { border-left: 3px solid #bbb; margin-left: 0; padding-left: 10px; color: #444; }

@@ -187,7 +187,7 @@ class AdvanceStartTests(unittest.TestCase):
 
     def test_only_global_start_moves(self):
         with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / 'c.yaml'
+            path = Path(temp) / 'c.toml'
             cfg = sequential_config(ranges=[{'start': 1_000_000_000, 'end': -1}])
             ui.save_config(path, cfg)
             owner = self.stub(cfg, path, processed=123_456, effective_start=1_000_000_000)
@@ -200,7 +200,7 @@ class AdvanceStartTests(unittest.TestCase):
 
     def test_advance_is_clamped_by_global_end(self):
         with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / 'c.yaml'
+            path = Path(temp) / 'c.toml'
             cfg = sequential_config(ranges=[{'start': 1_000_000_000, 'end': 1_500_000_000}])
             ui.save_config(path, cfg)
             owner = self.stub(cfg, path, processed=900_000_000, effective_start=1_000_000_000)

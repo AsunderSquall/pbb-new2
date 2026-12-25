@@ -8,7 +8,7 @@
 
 用法::
 
-    python main.py -c config/config_football.yaml --range-end 1000000
+    python main.py -c config/config_football.toml --range-end 1000000
     python main.py --help
     python -m pbb.main --help        # 等价写法
 

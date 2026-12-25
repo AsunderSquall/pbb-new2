@@ -3,7 +3,7 @@
 PBB 名字评分测号器 — Python 编排层.
 
 职责:
-  1. 解析配置文件 (JSON/YAML/TOML 三格式) + 命令行覆盖
+  1. 解析配置文件 (推荐 TOML) + 命令行覆盖
   2. 校验配置合法性
   3. 调用 engine.run() 启动 C++ 子进程
   4. 统计并输出结果
@@ -11,10 +11,10 @@ PBB 名字评分测号器 — Python 编排层.
 编译由 build.py 负责, 依赖由 run.sh/run.bat 安装到 .venv。
 
 用法:
-  ./run.sh -c config.yaml --threads 8    # Linux/Termux
-  run.bat -c config.yaml                 # Windows
-  python3 main.py -c config.yaml         # 直接调用
-  python3 main.py                         # 自动查找 config.json/yaml/toml
+  ./run.sh -c config_football.toml --threads 8    # Linux/Termux
+  run.bat -c config_football.toml        # Windows
+  python3 main.py -c config_football.toml # 直接调用
+  python3 main.py                         # 自动查找 TOML 配置
 
 config → engine 键名映射: 见 config_schema.py (CONFIG_MAP)，唯一定义处。
 新增配置字段只需在 CONFIG_MAP 加一行，main.py 和 engine.py 自动同步。
@@ -328,8 +328,8 @@ def _resolve_result_file(raw: str) -> str:
 
 def _check_result_file(value):
     if not isinstance(value, str):
-        _die('output.result_file 必须为字符串')
-    _check_name_text('output.result_file', value)
+        _die('结果文件名必须为字符串')
+    _check_name_text('结果文件名', value)
     from pathlib import PureWindowsPath
     name = value.strip()
     if name in ('', '+', '-'):
@@ -339,12 +339,12 @@ def _check_result_file(value):
         normalized = normalized[4:]
     parts = normalized.split('/')
     if PureWindowsPath(normalized).drive or any(part in ('', '.', '..') for part in parts):
-        _die('output.result_file 必须是 out/ 下的相对文件路径')
+        _die('结果文件名必须是输出目录下的相对文件路径')
     if os.name == 'nt' and any(
             PureWindowsPath(part).is_reserved() or part.endswith((' ', '.'))
             or any(char in '<>:"|?*' or ord(char) < 32 for char in part)
             for part in parts):
-        _die('output.result_file 包含 Windows 不允许的文件名或字符')
+        _die('结果文件名包含系统不允许的文件名或字符')
 
 
 def _print_results(results: list, output_xp: int):
@@ -419,8 +419,6 @@ def _config_warnings(cfg: dict) -> list[str]:
     if isinstance(enumeration, dict) and isinstance(enumeration.get('ranges'), list):
         if len(enumeration['ranges']) > 1:
             messages.append('enumeration.ranges 目前只使用第一个区间，后续区间不会参与枚举。')
-        if enumeration.get('mode') != 1 and enumeration.get('prefix_ranges'):
-            messages.append('随机模式使用逐前缀区间，本次不使用全局区间，也不会回写全局已测数量。')
     collection = cfg.get('collection', {})
     if isinstance(collection, dict) and isinstance(collection.get('score_list', ''), (str, list)):
         if not _plan_families(collection):
@@ -488,20 +486,23 @@ def _validate_config(cfg: dict):
     # ── prefixes ──
     pfx = cfg.get("prefixes", [])
     if not isinstance(pfx, list) or not pfx:
-        _die("prefixes 至少需要一个元素")
+        _die("前缀至少需要一个元素")
     for i, p in enumerate(pfx):
         if not isinstance(p, dict) or not isinstance(p.get("name"), str):
-            _die(f"prefixes[{i}].name 必须为字符串")
-        _check_name_text(f"prefixes[{i}].name", p["name"])
+            _die(f"第 {i + 1} 个前缀必须为字符串")
+        _check_name_text(f"第 {i + 1} 个前缀", p["name"])
 
     # ── suffixes ──
-    sfx = cfg.get("suffixes", [])
-    if not isinstance(sfx, list) or not sfx:
-        _die("suffixes 至少需要一个元素")
+    sfx = cfg.get("suffixes")
+    if sfx is None or sfx == []:
+        sfx = [{"name": "+"}]
+        cfg["suffixes"] = sfx
+    if not isinstance(sfx, list):
+        _die("后缀必须为列表")
     for i, s in enumerate(sfx):
         if not isinstance(s, dict) or not isinstance(s.get("name"), str):
-            _die(f"suffixes[{i}].name 必须为字符串")
-        _check_name_text(f"suffixes[{i}].name", s["name"])
+            _die(f"第 {i + 1} 个后缀必须为字符串")
+        _check_name_text(f"第 {i + 1} 个后缀", s["name"])
 
     # ── character_set ──
     try:
@@ -528,35 +529,43 @@ def _validate_config(cfg: dict):
         _die("enumeration.ranges 至少需要一个区间")
     for i, r in enumerate(ranges):
         if not isinstance(r, dict):
-            _die(f'enumeration.ranges[{i}] 必须为表')
+            _die(f'第 {i + 1} 个全局区间必须为配置表')
         start = r.get("start", 0)
         end = r.get("end", int(1e18))
         if type(start) is not int or not 0 <= start < 2**64:
-            _die(f"enumeration.ranges[{i}].start 必须为 0 到 2^64-1 之间的整数，当前为 {start!r}")
+            _die(f"第 {i + 1} 个全局区间的起始值必须为 0 到 2^64-1 之间的整数，当前为 {start!r}")
         # end == start 是合法的「空区间」：一个区间测完之后「自动更新 start」正好把
         # start 推到 end，旧规则此时会让配置变成"无法编辑/无法打开"（end 必须 > start）。
         if type(end) is not int or (end != -1 and not start <= end < 2**64):
-            _die(f"enumeration.ranges[{i}].end 必须 >= start 且不超过 2^64-1（或填 -1），当前为 {end!r}")
+            _die(f"第 {i + 1} 个全局区间的结束值必须大于或等于起始值且不超过 2^64-1（或填 -1），当前为 {end!r}")
 
     # ── enumeration.prefix_ranges (可选: 按连续段分配前缀区间) ──
     pfx_count = len(cfg.get("prefixes", []))
     pr_cfg = en.get("prefix_ranges")
+    p_order = en.get("prefix_order")
+    if p_order is not None:
+        if p_order not in ("random", "sequential"):
+            _die(f"enumeration.prefix_order 必须为 random 或 sequential, 当前: {p_order!r}")
+        if mode == 1 and p_order == "random":
+            _die("顺序枚举（mode=1）固定按前缀顺序遍历，不支持 prefix_order=random")
+        if mode != 1 and p_order == "random" and pr_cfg is not None:
+            _die("prefix_order=random（打乱前缀）不支持逐前缀区间，请删除 enumeration.prefix_ranges 或改为 prefix_order=sequential")
     if pr_cfg is not None:
         if not isinstance(pr_cfg, list) or not pr_cfg:
             _die("enumeration.prefix_ranges 必须为非空列表")
         total_cnt = 0
         for i, pr in enumerate(pr_cfg):
             if not isinstance(pr, dict):
-                _die(f'enumeration.prefix_ranges[{i}] 必须为表')
+                _die(f'第 {i + 1} 条逐前缀区间必须为配置表')
             cnt = pr.get("count")
             if type(cnt) is not int or cnt < 1:
-                _die(f"enumeration.prefix_ranges[{i}].count 必须为正整数, 当前: {cnt}")
+                _die(f"第 {i + 1} 条逐前缀区间的数量必须为正整数，当前为 {cnt!r}")
             start = pr.get("start", 0)
             end = pr.get("end", int(1e18))
             if type(start) is not int or not 0 <= start < 2**64:
-                _die(f"enumeration.prefix_ranges[{i}].start 必须为 0 到 2^64-1 之间的整数，当前为 {start!r}")
+                _die(f"第 {i + 1} 条逐前缀区间的起始值必须为 0 到 2^64-1 之间的整数，当前为 {start!r}")
             if type(end) is not int or (end != -1 and not start <= end < 2**64):
-                _die(f"enumeration.prefix_ranges[{i}].end 必须 >= start 且不超过 2^64-1（或填 -1），当前为 {end!r}")
+                _die(f"第 {i + 1} 条逐前缀区间的结束值必须大于或等于起始值且不超过 2^64-1（或填 -1），当前为 {end!r}")
             total_cnt += cnt
         if total_cnt != pfx_count:
             _die(f"enumeration.prefix_ranges count 总和 ({total_cnt}) != prefixes 数量 ({pfx_count})")
@@ -704,19 +713,20 @@ def _build_task_config(cfg: dict) -> dict:
     tc["range_L"] = rng.get("start", 0)
     tc["range_R"] = rng.get("end", int(1e18))
 
-    # ── 顺序模式：全局区间是总控制器，前缀区间只是布局 ──
+    # ── 按前缀顺序遍历（mode 1，或随机模式 prefix_order=sequential）：全局区间是总控制器 ──
     # 把全局 [start, end) 按前缀顺序累加映射成各前缀的绝对区间（见 pbb/sequential.py）。
     # 映射结果只用于本次任务参数，**绝不写回配置** —— prefix_ranges 永远保持用户填的样子。
     # 没有 prefix_ranges 时布局默认"每个前缀 = 完整字符集"，所以全局 start 会落在第一个
     # 前缀里；这与"从全局 start 开始测"一致，也保证 resume 写回的全局坐标能被正确分发。
+    from . import sequential
+    seq_prefixes = sequential.is_prefix_sequential(cfg)
     mapped = None
-    if tc["mode"] == 1:
-        from . import sequential
+    if seq_prefixes:
         mapped = sequential.effective_prefix_ranges(cfg)
     if mapped is not None:
         tc["prefix_range_L"] = ",".join(str(low) for low, _high in mapped)
         tc["prefix_range_R"] = ",".join(str(high) for _low, high in mapped)
-    else:
+    elif seq_prefixes:
         # 退路：算不出总量（字符集表拿不到）时沿用配置里的区间，至少不静默跑空。
         pr_cfg = en.get("prefix_ranges")
         if pr_cfg:
@@ -752,13 +762,15 @@ def main():
     # ── 1. 解析命令行 ──
     parser = argparse.ArgumentParser(description="PBB 名字评分测号器")
     parser.add_argument("-c", "--config", default=None,
-                        help="配置文件路径 (默认: 界面设置的启动默认 → config.yaml → config_football.yaml)")
+                        help="测号配置文件路径，推荐 TOML (默认: 界面设置的启动默认 → config.toml → config_football.toml)")
     parser.add_argument("--no-auto-start", action="store_true",
                         help="关闭「自动更新 start」（默认开启：每测 0.01T 把已处理量写回配置的全局 start）")
     parser.add_argument("--rebuild", action="store_true", help="强制重编 C++ 引擎")
     parser.add_argument("--threads", type=int, help="覆盖: threads.worker_threads (-1=自动)")
     parser.add_argument("--team", help="覆盖: team_name")
     parser.add_argument("--mode", type=int, help="覆盖: enumeration.mode (1=顺序 2/3/4=随机)")
+    parser.add_argument("--prefix-order", choices=["random", "sequential"],
+                        help="覆盖: enumeration.prefix_order (random=打乱前缀 sequential=按顺序逐前缀)")
     parser.add_argument("--vlen", type=int, help="覆盖: enumeration.variable_length")
     parser.add_argument("--range-start", type=int, help="覆盖: enumeration.ranges[0].start")
     parser.add_argument("--range-end", type=int, help="覆盖: enumeration.ranges[0].end")
@@ -783,12 +795,12 @@ def main():
         candidate = os.path.join(build_settings.config_root(BASE_DIR), config_path)
         if os.path.isfile(candidate):config_path = candidate
     if config_path is None:
-        # 与界面同一口径：界面设置里的「启动默认」优先，其次 config.yaml /
-        # config_football.yaml / 配置目录里第一个像测号配置的文件。
+        # 与界面同一口径：界面设置里的「启动默认」优先，其次 config.toml /
+        # config_football.toml / 配置目录里第一个像测号配置的文件。
         default_path = build_settings.default_config_path(BASE_DIR)
         if default_path is None:
-            print("ERROR: 未找到配置文件 (界面设置的启动默认 / config.yaml / config_football.yaml)", file=sys.stderr)
-            print("  提示: 复制 config.example.* → config.* 并修改", file=sys.stderr)
+            print("ERROR: 未找到配置文件 (界面设置的启动默认 / config.toml / config_football.toml)", file=sys.stderr)
+            print("  提示: 从 config/config.example.toml 复制一份到 config/config.toml 并修改", file=sys.stderr)
             sys.exit(1)
         config_path = str(default_path)
         print(f"[main] Auto config: {config_path}", file=sys.stderr)
@@ -812,6 +824,7 @@ def main():
         'team_name': args.team,
         'debug_mode': 1 if args.debug else None,
         'enumeration.mode': args.mode,
+        'enumeration.prefix_order': args.prefix_order,
         'enumeration.variable_length': args.vlen,
         'collection.collect_mode': args.collect_mode,
         'output.output_xp': args.output_xp,
@@ -851,16 +864,16 @@ def main():
     if cfg['enumeration']['mode'] == 4 and len(cfg.get('prefixes', ['+'])) != len(cfg.get('suffixes', ['+'])):
         print('[main] WARNING: 配对模式的前后缀数量不同，后缀会按前缀序号循环配对。', file=sys.stderr)
     auto_update = not args.no_auto_start
+    from . import sequential
     changed_task = (
         any(cfg.get(key) != original.get(key) for key in ('team_name', 'character_set', 'collection'))
         or any(cfg['enumeration'].get(key) != original['enumeration'].get(key)
                for key in ('mode', 'variable_length'))
+        or sequential.prefix_order(cfg) != sequential.prefix_order(original)
     )
     if auto_update and changed_task:
         auto_update = False
         print('[auto-start] WARNING: 本次覆盖改变了待测任务，保留原配置的已测数量。', file=sys.stderr)
-    if cfg['enumeration']['mode'] != 1 and cfg['enumeration'].get('prefix_ranges'):
-        auto_update = False
 
     # 配置正确后才构建。正式入口一律使用正式引擎。
     os.environ.pop("PBB_SRC_DIR", None)

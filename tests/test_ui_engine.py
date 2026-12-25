@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
+from importlib.util import find_spec
 import unittest
 
 # 测试文件位于 tests/ 子目录，被测代码在 pbb/ 包里；先把仓库根与 tools/ 加入 sys.path。
@@ -119,7 +120,7 @@ class EngineLeaderboardTests(unittest.TestCase):
             root = Path(directory)
             out = root / 'out'
             out.mkdir()
-            for extension in ('yaml', 'toml', 'json'):
+            for extension in ('toml', 'json') + (('yaml',) if find_spec("yaml") else ()):
                 config_path = root / f'commas.{extension}'
                 ui.save_config(config_path, cfg)
                 loaded = ui.load_config(str(config_path))
