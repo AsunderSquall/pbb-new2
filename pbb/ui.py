@@ -1113,6 +1113,7 @@ class Monitor(tk.Tk):
         # 布局构建过程里就会调用 _schedule_after（例如排行榜的换行绑定）。
         self._closing = False
         self._after_ids: set[str] = set()
+        self.desktop_widget = None
         self._build_layout()
         self._apply_theme()
         self._schedule_after(150, self._drain_events)
@@ -1124,6 +1125,22 @@ class Monitor(tk.Tk):
             self._session_guard = None
             self.status_var.set(f'关机通知保护不可用，定期保存仍可用：{exc}')
         self._next_progress_save = time.monotonic() + 30
+
+    def _show_widget(self):
+        """挂件直接共享本次会话的统计与榜单，不依赖 Top 1 / Top 5 的排版。"""
+        if self.desktop_widget is None:
+            from plugins.score_widget.native import NativeWidget
+
+            def save_selection(keys):
+                settings = load_ui_settings()
+                settings["widget_scores"] = keys
+                save_ui_settings(settings)
+
+            selected = load_ui_settings().get("widget_scores")
+            self.desktop_widget = NativeWidget(
+                self, UI_FONT, FAMILIES, selected if isinstance(selected, list) else FAMILIES,
+                save_selection, ICON_FILE, f"PBB Score Widget | {paths.PACKAGE_ROOT}")
+        self.desktop_widget.widget.show()
 
     def _build_layout(self):
         style = ttk.Style(self)
@@ -1265,6 +1282,7 @@ class Monitor(tk.Tk):
         score_header = ttk.Frame(right)
         score_header.pack(fill="x", pady=(0, 6))
         ttk.Label(score_header, text="评分排行榜", font=(UI_FONT, 14, "bold")).pack(side="left")
+        ttk.Button(score_header, text="桌面挂件", command=self._show_widget).pack(side="left", padx=8)
         ttk.Button(score_header, text="全部收起为 Top 1", command=self._collapse_top5).pack(side="right")
         ttk.Button(score_header, text="全部展开 Top 5", command=self._expand_top5).pack(side="right", padx=(0, 6))
         score_view = ttk.Frame(right)
@@ -3191,6 +3209,10 @@ class Monitor(tk.Tk):
             task["output_speed"] = 1
             self.families = self._families_from_task(task)
             self.boards = {family: [] for family in self.families}
+            # 新任务的首条进度到达前，不沿用上一轮的总量触发挂件高亮。
+            self.stat_vars.get("count").set("0")
+            if self.desktop_widget:
+                self.desktop_widget.reset()
             self.expanded_families.clear()
             self._render_score_boxes(self.families)
             self._write_runtime_threads(requested_threads)
@@ -3389,6 +3411,8 @@ class Monitor(tk.Tk):
           - 排行榜重绘按 0.15 秒限流（boards_dirty + last_board_refresh），
             否则高频 UI_TOP 事件会让界面卡死。
         """
+        if self.desktop_widget:
+            self.desktop_widget.drain()
         for _ in range(250):
             try:
                 kind, value = self.events.get_nowait()
@@ -3476,6 +3500,11 @@ class Monitor(tk.Tk):
         用 tk.Text 的面板要先切到 normal 才能改写内容，写完必须切回 disabled，
         否则用户可以手动编辑排行榜文本。
         """
+        if self.desktop_widget:
+            if any(self.boards.values()):
+                self.desktop_widget.widget.refresh()
+            else:
+                self.desktop_widget.reset()
         for family, view in self.score_views.items():
             entries = self.boards.get(family, [])
             button = self.score_copy_buttons.get(family)
