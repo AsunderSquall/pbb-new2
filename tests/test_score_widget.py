@@ -58,12 +58,15 @@ class WidgetTests(unittest.TestCase):
                     self.assertTrue(layer_user.IsWindowVisible(widget.layer.handle))
                     self.assertFalse(widget.hud.find_all())
                     self.assertTrue(widget.attributes("-transparentcolor"))
+                    widget.inks.clear()
+                    widget.contrast_votes.clear()
                     with patch("plugins.score_widget.widget.row_lightness",
-                               side_effect=[[240, 20, 14, 250], [127] * 4]):
-                        for _ in range(2):
+                               side_effect=[[240, 20, 14, 250], [127] * 4, [10]*4, [225, 0, 0, 0],
+                                            [10]*4, [10]*4, [10]*4]):
+                        for i in range(7):
                             widget.last_sample = 0
                             widget.draw_hud(0, 0, widget.winfo_width(), widget.winfo_height())
-                            self.assertEqual(widget.inks["realtime"], "black")
+                            self.assertEqual(widget.inks["realtime"], "black" if i < 6 else "white")
                             self.assertEqual(widget.inks["count"], "white")
                     pointer.return_value = (widget.winfo_rootx() + 5, widget.winfo_rooty() + 5)
                     widget.after_cancel(widget.pointer_timer)

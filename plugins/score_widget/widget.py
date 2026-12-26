@@ -38,12 +38,16 @@ def row_lightness(x, y, width, height, centers):
         values = []
         for cy in centers:
             levels = []
-            for cx in (4, width // 4, width // 2, width * 3 // 4, width - 5):
-                rgb = gdi.GetPixel(mem, cx, cy)
-                if rgb != -1:
-                    levels.append((54 * (rgb & 255) + 183 * ((rgb >> 8) & 255)
-                                   + 19 * ((rgb >> 16) & 255)) // 256)
-            values.append(sorted(levels)[len(levels) // 2] if levels else 128)
+            # 最小缩放下仍有 7px 边距。不能采到透明层自己绘制的数字。
+            for cx in (2, 4, width - 5, width - 3):
+                for dy in (-5, 0, 5):
+                    rgb = gdi.GetPixel(mem, cx, cy + dy)
+                    if rgb != -1:
+                        levels.append((54 * (rgb & 255) + 183 * ((rgb >> 8) & 255)
+                                       + 19 * ((rgb >> 16) & 255)) // 256)
+            levels.sort()
+            middle = len(levels) // 2
+            values.append((levels[middle] + levels[(len(levels)-1)//2]) // 2 if levels else 128)
         return values
     finally:
         if old:
@@ -110,6 +114,7 @@ class ScoreWidget(tk.Toplevel):
         self.hover = True
         self.last_sample = 0
         self.inks = {}
+        self.contrast_votes = {}
         self.drawn = None
         self.layer = None
         if sys.platform == "win32":
@@ -232,9 +237,14 @@ class ScoreWidget(tk.Toplevel):
         if now - self.last_sample >= 0.5:
             self.last_sample = now
             for (key, _, _), level in zip(lines, row_lightness(x, y, width, height, centers)):
-                # 亮度在临界区间内波动时保留原色。
-                if level < 108 or level > 148 or key not in self.inks:
-                    self.inks[key] = "black" if level >= 128 else "white"
+                # 首次立即选色，之后连续三次越过阈值才切换。
+                current = self.inks.setdefault(key, "black" if level >= 128 else "white")
+                switch = level < 96 if current == "black" else level > 160
+                votes = self.contrast_votes.get(key, 0) + 1 if switch else 0
+                if votes >= 3:
+                    self.inks[key] = "white" if current == "black" else "black"
+                    votes = 0
+                self.contrast_votes[key] = votes
         state = (lines, centers, x, y, width, height, dict(self.inks), set(self.changed))
         if state == self.drawn:
             return
