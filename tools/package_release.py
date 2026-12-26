@@ -241,6 +241,8 @@ def source_paths():
     paths += [Path(name) for name in (
         # 顶层薄启动器与文档。
         "main.py", "ui.py", "README.md", "PACKAGING.md", "docs/AUTOTUNE.md", "docs/FLEX.md",
+        "plugins/score_widget/native.py", "plugins/score_widget/widget.py", "plugins/score_widget/tray.py",
+        "plugins/score_widget/text_layer.py",
         # 测试：离线包验证会跑整套。
         "tests/test_autotune.py", "tests/test_build.py", "tests/test_build_settings.py",
         "tests/test_config_location.py", "tests/test_docstring_coverage.py",

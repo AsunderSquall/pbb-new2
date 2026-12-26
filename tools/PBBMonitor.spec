@@ -36,7 +36,8 @@ a = Analysis(
     # （函数内部 import），静态分析不一定收集得到，漏掉就会在冻结后运行时才炸。
     hiddenimports=['pbb_core', 'tomllib', 'pbb.config_file', 'pbb.ui', 'pbb.main', 'pbb.engine',
                    'pbb.paths', 'pbb.build_settings', 'pbb.config_schema', 'pbb._build',
-                   'pbb.flex', 'pbb.threading_config'],
+                   'pbb.flex', 'pbb.threading_config', 'plugins.score_widget.native',
+                   'plugins.score_widget.widget', 'plugins.score_widget.tray', 'plugins.score_widget.text_layer'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
